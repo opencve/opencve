@@ -1,7 +1,6 @@
 from datetime import datetime
 
-from airflow import DAG
-from airflow.models.param import Param
+from airflow.sdk import DAG, Param
 
 from includes.tasks.smtp import run
 

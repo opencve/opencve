@@ -50,7 +50,7 @@ def group_changes_by_vendor(records):
     vendors_changes = {}
 
     for record in records:
-        change_id = record[0]
+        change_id = str(record[0])
         vendors = record[3]
         for vendor in vendors:
             if vendor not in vendors_changes:
@@ -65,8 +65,8 @@ def format_change_details(records):
     This function transform a list of changes into a dictionary
     """
     return {
-        r[0]: {
-            "change_id": r[0],
+        str(r[0]): {
+            "change_id": str(r[0]),
             "change_types": r[1],
             "change_path": r[2],
             "cve_vendors": r[3],
@@ -106,7 +106,7 @@ def merge_project_subscriptions(records):
     for project in records:
         vendors = project[1]["vendors"] + project[1]["products"]
         if vendors:
-            projects_subscriptions[project[0]] = vendors
+            projects_subscriptions[str(project[0])] = vendors
     return projects_subscriptions
 
 
@@ -180,6 +180,9 @@ def group_automations_by_project(records, subscriptions):
             a_conf,
         ) = automation
 
+        p_id = str(p_id)
+        a_id = str(a_id)
+
         if p_id not in projects_automations:
             projects_automations[p_id] = []
 
@@ -207,10 +210,23 @@ def group_automations_by_project(records, subscriptions):
     return projects_automations
 
 
-def get_dates_from_context(context: Dict) -> Tuple[DateTime, DateTime]:
-    start = context.get("data_interval_start")
-    end = context.get("data_interval_end").subtract(seconds=1)
+def _hourly_data_interval(start: DateTime, end: DateTime) -> Tuple[DateTime, DateTime]:
+    """Return an Airflow 2-style hourly [start, end) window.
+
+    Airflow 3's default cron timetable is a point in time (start == end ==
+    run time). OpenCVE hourly DAGs still mean "the previous clock hour".
+    """
+    if start >= end:
+        start = end.subtract(hours=1)
     return start, end
+
+
+def get_dates_from_context(context: Dict) -> Tuple[DateTime, DateTime]:
+    start, end = _hourly_data_interval(
+        context.get("data_interval_start"),
+        context.get("data_interval_end"),
+    )
+    return start, end.subtract(seconds=1)
 
 
 def list_commits(logger: Logger, start: DateTime, end: DateTime) -> List[Commit]:
@@ -219,6 +235,8 @@ def list_commits(logger: Logger, start: DateTime, end: DateTime) -> List[Commit]
 
     if not all([start, end]):
         raise AirflowException("Start and end intervals must be set")
+
+    start, end = _hourly_data_interval(start, end)
 
     # Each DagRun only parses its associated commits (schedule is hourly).
     # We'll use the interval dates to list commits during this period, but

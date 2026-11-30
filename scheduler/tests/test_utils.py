@@ -1,6 +1,7 @@
 import io
 import json
 import logging
+import uuid
 import pathlib
 import zipfile
 import xml.etree.ElementTree as ET
@@ -63,6 +64,13 @@ def test_group_changes_by_vendor():
         "product2": ["change2", "change4"],
         "product3": ["change3"],
     }
+
+
+def test_group_changes_by_vendor_stringifies_uuid():
+    """psycopg3 returns uuid.UUID; Redis JSON requires strings."""
+    change_id = uuid.UUID("11111111-1111-1111-1111-111111111111")
+    records = [(change_id, [], "", ["vendor1"], "", {})]
+    assert group_changes_by_vendor(records) == {"vendor1": [str(change_id)]}
 
 
 def test_format_change_details():
@@ -170,6 +178,18 @@ def test_get_dates_from_context():
     )
 
 
+def test_get_dates_from_context_airflow3_point_interval():
+    run_at = pendulum.parse("2024-01-01T22:00:00")
+    context = {
+        "data_interval_start": run_at,
+        "data_interval_end": run_at,
+    }
+    assert get_dates_from_context(context) == (
+        pendulum.parse("2024-01-01T21:00:00"),
+        pendulum.parse("2024-01-01T21:59:59"),
+    )
+
+
 def test_list_commits(tests_path, tmp_path_factory):
     repo = TestRepo("example", tests_path, tmp_path_factory)
     commit_a = repo.commit(["a/"], hour=1, minute=00)
@@ -191,6 +211,13 @@ def test_list_commits(tests_path, tmp_path_factory):
         assert list_commits(
             logger,
             pendulum.datetime(2024, 1, 1, 1, tz="UTC"),
+            pendulum.datetime(2024, 1, 1, 2, tz="UTC"),
+        ) == [commit_a]
+
+        # Airflow 3 cron trigger: start == end == run time (02:00) means 01:00–01:59
+        assert list_commits(
+            logger,
+            pendulum.datetime(2024, 1, 1, 2, tz="UTC"),
             pendulum.datetime(2024, 1, 1, 2, tz="UTC"),
         ) == [commit_a]
 
@@ -804,6 +831,33 @@ def test_group_automations_by_project_no_subscriptions():
     ]
     result = group_automations_by_project(records, {})
     assert result["project-1"][0]["project_subscriptions"] == []
+
+
+def test_group_automations_by_project_stringifies_uuid():
+    """psycopg3 returns uuid.UUID; Redis JSON requires string keys."""
+    project_id = uuid.UUID("23714e97-b6ec-4e43-980c-3303d95ec7fa")
+    automation_id = uuid.UUID("11111111-1111-1111-1111-111111111111")
+    records = [
+        (
+            project_id,
+            "proj",
+            "org",
+            automation_id,
+            "alert",
+            "alert",
+            "hourly",
+            "UTC",
+            None,
+            None,
+            {},
+        )
+    ]
+    subscriptions = {str(project_id): ["vendor1"]}
+    result = group_automations_by_project(records, subscriptions)
+    assert list(result) == [str(project_id)]
+    assert result[str(project_id)][0]["project_id"] == str(project_id)
+    assert result[str(project_id)][0]["automation_id"] == str(automation_id)
+    assert result[str(project_id)][0]["project_subscriptions"] == ["vendor1"]
 
 
 def test_minify_change_events():

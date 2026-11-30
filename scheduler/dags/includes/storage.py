@@ -10,10 +10,26 @@ Key format matches historical usage: ``{prefix}_{start}_{end}`` where
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
+from uuid import UUID
 
 logger = logging.getLogger(__name__)
+
+
+class _RedisJsonEncoder(json.JSONEncoder):
+    """psycopg3 returns uuid.UUID; Redis JSON only accepts JSON types.
+
+    JSONEncoder.default() is only called for non-JSON values, not dict keys.
+    Keys must already be strings at the grouping layer (str(uuid) there).
+    """
+
+    def default(self, o):
+        if isinstance(o, UUID):
+            return str(o)
+        return super().default(o)
+
 
 # Default TTL: 24h (same as existing tasks)
 DEFAULT_RUN_REDIS_TTL_SECONDS = 60 * 60 * 24
@@ -59,7 +75,7 @@ def redis_set(
 ) -> str:
     """Store a JSON value under ``run_interval_key`` and set expiry."""
     key = run_interval_key(prefix, start, end)
-    redis_conn.json().set(key, "$", value)
+    redis_conn.json(encoder=_RedisJsonEncoder()).set(key, "$", value)
     redis_conn.expire(key, ttl_seconds)
 
     logger.info(

@@ -69,9 +69,9 @@ def test_diff_handler_format_cve(tests_path, tmp_path_factory):
         cve_data["description"]
         == "A vulnerability classified as critical was found in Tenda O3 1.0.0.10. This vulnerability affects the function formQosSet. The manipulation of the argument remark/ipRange/upSpeed/downSpeed/enable leads to stack-based buffer overflow. The attack can be initiated remotely. The exploit has been disclosed to the public and may be used. The identifier of this vulnerability is VDB-272116. NOTE: The vendor was contacted early about this disclosure but did not respond in any way."
     )
-    assert cve_data["vendors"].adapted == ["foo", "foo$PRODUCT$bar"]
-    assert cve_data["weaknesses"].adapted == ["CWE-121"]
-    assert cve_data["metrics"].adapted == {
+    assert cve_data["vendors"].obj == ["foo", "foo$PRODUCT$bar"]
+    assert cve_data["weaknesses"].obj == ["CWE-121"]
+    assert cve_data["metrics"].obj == {
         "cvssV2_0": {
             "data": {"score": 9, "vector": "AV:N/AC:L/Au:S/C:C/I:C/A:C"},
             "provider": "mitre",
@@ -95,7 +95,7 @@ def test_diff_handler_format_cve(tests_path, tmp_path_factory):
         "ssvc": {"data": {}, "provider": None},
         "threat_severity": {"data": None, "provider": None},
     }
-    assert cve_data["changes"].adapted == [
+    assert cve_data["changes"].obj == [
         {
             "change": "114e2218-49c5-43fe-bcd7-18a1adc17a25",
             "created": "2024-01-01T00:00:00+00:00",

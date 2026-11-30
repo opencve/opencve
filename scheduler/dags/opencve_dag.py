@@ -2,8 +2,7 @@ import logging
 
 import pendulum
 from airflow.configuration import conf
-from airflow.decorators import dag
-from airflow.utils.task_group import TaskGroup
+from airflow.sdk import dag, TaskGroup
 from includes.operators.fetch_operator import GitFetchOperator
 from includes.operators.process_kb_operator import ProcessKbOperator
 from includes.tasks.automations import (

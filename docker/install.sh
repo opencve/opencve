@@ -34,7 +34,7 @@
 #   For more details, see the documentation at https://docs.opencve.io/deployment/
 #
 # Prerequisites:
-#   Ensure that the following commands are available: docker, openssl, sed, grep, tr.
+#   Ensure that the following commands are available: docker, git, openssl, sed, grep, tr.
 
 _GREEN="\360\237\237\242"
 _YELLOW="\360\237\237\241"
@@ -46,7 +46,7 @@ _ROCKET="\360\237\232\200"
 _AIRFLOW_DAGS=(opencve summarize_reports sync_weaknesses clean_reports)
 
 # Check for required commands
-required_commands=("docker" "openssl" "sed" "grep" "tr")
+required_commands=("docker" "git" "openssl" "sed" "grep" "tr")
 for cmd in "${required_commands[@]}"; do
     if ! command -v "$cmd" &> /dev/null; then
         echo "Error: $cmd is not installed." >&2
@@ -169,6 +169,31 @@ generate-opencve-secret-key() {
     openssl rand -base64 50 | tr -d '\n'
 }
 
+# Airflow signs execution API tokens with HS512, which needs a key of at least
+# 64 bytes: 50 random bytes give 68 base64 characters.
+generate-airflow-jwt-secret() {
+    openssl rand -base64 50 | tr -d '\n'
+}
+
+# Write the Airflow JWT secret into docker/.env once; an existing value is kept.
+ensure-airflow-jwt-secret() {
+    ensure-env-file
+    if read-env-var AIRFLOW__API_AUTH__JWT_SECRET > /dev/null; then
+        log "> Airflow JWT secret already set in .env, skipping."
+        return 0
+    fi
+
+    local _LINE
+    _LINE="AIRFLOW__API_AUTH__JWT_SECRET=$(generate-airflow-jwt-secret)"
+    if grep -qE '^[[:space:]]*AIRFLOW__API_AUTH__JWT_SECRET=' .env; then
+        sed -i.bak "s|^[[:space:]]*AIRFLOW__API_AUTH__JWT_SECRET=.*|$_LINE|" .env && rm -f .env.bak
+    else
+        printf '%s\n' "$_LINE" >> .env
+    fi
+    restrict-env-file-permissions .env
+    log "> unique Airflow JWT secret generated $_DONE"
+}
+
 # Return 0 if the secret key is missing, django-insecure (dev/default), or matches .env.example.
 opencve-secret-key-needs-generation() {
     local _ENV_FILE="$1"
@@ -248,6 +273,23 @@ verify-container-versions() {
     log "> Container versions match OPENCVE_VERSION=$_EXPECTED $_DONE"
 }
 
+# Export the remote commit of OPENCVE_VERSION as OPENCVE_GIT_SHA. Docker caches
+# the git clone layer on the ref name, so the SHA is what invalidates it when
+# the branch moves, without rebuilding the whole image with --no-cache.
+resolve-opencve-git-sha() {
+    local _REPO _VERSION _SHA
+    _REPO=$(read-env-var OPENCVE_REPOSITORY || echo "https://github.com/opencve/opencve.git")
+    _VERSION=$(read-env-var OPENCVE_VERSION || echo "master")
+
+    _SHA=$(git ls-remote "$_REPO" "refs/heads/$_VERSION" "refs/tags/$_VERSION" 2>/dev/null | awk '{print $1; exit}')
+    if [[ -z "$_SHA" ]]; then
+        log "$_RED ERROR: unable to resolve commit SHA for ${_REPO} @ ${_VERSION}."
+        exit 1
+    fi
+    export OPENCVE_GIT_SHA="$_SHA"
+    log "> image cache key set to ${_VERSION} @ ${_SHA:0:12} $_DONE"
+}
+
 # Update OPENCVE_VERSION in docker/.env.
 update-opencve-version-in-env() {
     step-header "Update OpenCVE version in .env"
@@ -277,19 +319,32 @@ unpause-all-dags() {
     done
 }
 
+# Count running dag runs across all DAGs. Airflow 2 and 3 share the dag_run
+# table in the opencve database, so the query works before and after upgrade.
+count-running-dag-runs() {
+    local _POSTGRES_USER
+    _POSTGRES_USER=$(read-env-var POSTGRES_USER)
+    docker compose exec -T postgres psql -U "$_POSTGRES_USER" -tAc \
+        "SELECT count(*) FROM dag_run WHERE state = 'running'"
+}
+
 # Wait for running Airflow DAG tasks to finish before upgrading.
 wait-for-running-dag-runs() {
     local _TIMEOUT=300
     local _ELAPSED=0
+
     step-header "Wait for running DAG tasks to finish"
+    if ! docker compose exec -T airflow-scheduler true >/dev/null 2>&1; then
+        log "> airflow-scheduler is not running, skip wait $_DONE"
+        return 0
+    fi
+
     while [[ $_ELAPSED -lt $_TIMEOUT ]]; do
-        local _RUNNING=0
-        local _DAG _OUTPUT _COUNT
-        for _DAG in "${_AIRFLOW_DAGS[@]}"; do
-            _OUTPUT=$(docker compose exec -T airflow-scheduler airflow dags list-runs -d "$_DAG" --state running -o plain 2>/dev/null || true)
-            _COUNT=$(printf '%s\n' "$_OUTPUT" | awk 'NR>1 && NF { count++ } END { print count+0 }')
-            _RUNNING=$((_RUNNING + _COUNT))
-        done
+        local _RUNNING
+        if ! _RUNNING=$(count-running-dag-runs); then
+            log "$_RED ERROR: failed to count running dag runs."
+            exit 1
+        fi
         if [[ "$_RUNNING" -eq 0 ]]; then
             log "> no running DAG tasks $_DONE"
             return 0
@@ -298,6 +353,18 @@ wait-for-running-dag-runs() {
         _ELAPSED=$((_ELAPSED + 10))
     done
     log "$_YELLOW Warning: timed out waiting for running DAG tasks. Continuing upgrade."
+}
+
+# Stop all Airflow containers before migrating the metadata database.
+# airflow-webserver is stopped separately: it is gone from compose after Airflow 3
+# and must not abort stopping scheduler/worker.
+stop-airflow-services() {
+    step-header "Stop Airflow services"
+    display-and-exec "stopping Airflow scheduler and workers" -q \
+        docker compose stop airflow-scheduler airflow-worker airflow-init
+    docker compose stop airflow-apiserver airflow-dag-processor airflow-triggerer >/dev/null 2>&1 || true
+    docker compose stop airflow-webserver >/dev/null 2>&1 || true
+    log "> Airflow services stopped $_DONE"
 }
 
 # Function to add configuration files
@@ -367,6 +434,7 @@ add-config-files() {
         _CONFIG_BLOCKED=true
     fi
 
+    ensure-airflow-jwt-secret
     update-opencve-version-in-env "$_RELEASE"
 
     step-header "Nginx OpenCVE template"
@@ -391,15 +459,17 @@ add-config-files() {
     log "\n $_ROCKET You can now run: ./install.sh start"
 }
 
-# Build all OpenCVE Docker images without using the cache.
+# Build all OpenCVE Docker images (clone layer busted via OPENCVE_GIT_SHA).
 docker-build() {
     step-header "Docker compose build"
-    display-and-exec "building OpenCVE docker images" docker compose build --no-cache
+    resolve-opencve-git-sha
+    display-and-exec "building OpenCVE docker images" docker compose build
 }
 
 # Start the Docker stack, run migrations, and collect static files.
 docker-up() {
     step-header "Docker compose up"
+    resolve-opencve-git-sha
     display-and-exec "starting OpenCVE docker stack" docker compose up -d --build --wait
 
     step-header "Apply Django webserver DB migration"
@@ -553,15 +623,19 @@ upgrade-stack() {
     fi
 
     update-opencve-version-in-env "$_RELEASE"
+    ensure-airflow-jwt-secret
 
     pause-all-dags
     wait-for-running-dag-runs
+    stop-airflow-services
 
     step-header "Start infrastructure services"
     display-and-exec "starting postgres and redis" docker compose up -d postgres redis
 
     step-header "Rebuild and start webserver"
-    display-and-exec "starting webserver" docker compose up -d --build --wait webserver
+    resolve-opencve-git-sha
+    display-and-exec "building webserver image" docker compose build webserver
+    display-and-exec "starting webserver" docker compose up -d --wait webserver
 
     step-header "Apply Django webserver DB migration"
     display-and-exec "migrating DB schema with latest changes" -q docker compose exec webserver python manage.py migrate
@@ -570,8 +644,10 @@ upgrade-stack() {
     display-and-exec "collecting latest static files" -q docker compose exec webserver python manage.py collectstatic --no-input
 
     step-header "Rebuild and start Airflow and nginx"
-    display-and-exec "starting Airflow stack and nginx" docker compose up -d --build --wait \
-        airflow-init airflow-webserver airflow-scheduler airflow-worker nginx
+    display-and-exec "building Airflow images" docker compose build \
+        airflow-init airflow-apiserver airflow-dag-processor airflow-scheduler airflow-triggerer airflow-worker
+    display-and-exec "starting Airflow stack and nginx" docker compose up -d --wait --remove-orphans \
+        airflow-init airflow-apiserver airflow-dag-processor airflow-scheduler airflow-triggerer airflow-worker nginx
 
     verify-container-versions
 
@@ -754,7 +830,7 @@ case $_COMMAND in
         install-end
         ;;
     "upgrade" )
-        begin-steps 11
+        begin-steps 12
         upgrade-stack "$_RELEASE"
         ;;
     "reset" )

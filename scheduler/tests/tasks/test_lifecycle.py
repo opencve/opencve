@@ -7,7 +7,7 @@ sequence and asserts the expected side-effects in PostgreSQL and Redis.
 """
 
 import json
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pendulum
 import pytest
@@ -17,6 +17,7 @@ from includes.tasks.reports import collect_hourly_changes, resolve_subscriptions
 from includes.tasks.automations import (
     load_enabled_automations,
     build_alert_work_items,
+    list_alert_action_chunk_indices,
     execute_alert_automation_actions,
     build_report_content_hourly,
     upsert_report_content_and_entries,
@@ -45,6 +46,7 @@ AUTOMATION_ALERT_ID = "aaaa0001-0001-0001-0001-000000000001"
 AUTOMATION_REPORT_ID = "aaaa0002-0002-0002-0002-000000000002"
 NOTIFICATION_ID = "bbbb0001-0001-0001-0001-000000000001"
 USER_ID = "cccc0001-0001-0001-0001-000000000001"
+TITLE_CHANGE_ID = "d70b3c8b-6f7a-4494-bd01-a2f19f546023"
 
 
 def _ctx(start, end):
@@ -81,12 +83,46 @@ def _setup_org_and_project(web_pg_hook):
     )
 
 
-def _setup_alert_automation(web_pg_hook, cvss_threshold=7.0):
+def _setup_notification(web_pg_hook):
+    """Insert an enabled email notification on the test project."""
+    configuration = {
+        "types": ["title"],
+        "extras": {"email": "test@example.com"},
+        "metrics": {"cvss31": "0"},
+    }
+    web_pg_hook.run(
+        f"""
+        INSERT INTO opencve_notifications (
+            id, created_at, updated_at, name, type, is_enabled,
+            configuration, project_id
+        )
+        VALUES (
+            '{NOTIFICATION_ID}', now(), now(), 'Email', 'email', true,
+            '{json.dumps(configuration)}'::jsonb, '{PROJECT_ID}'
+        );
+        """
+    )
+
+
+def _notification_notifier():
+    """Notifier stand-in so send_notification records success without SMTP."""
+    notifier = AsyncMock()
+    notifier.execute.return_value = {
+        "status": "success",
+        "details": {"channel": "Email"},
+    }
+    return MagicMock(return_value=notifier), notifier
+
+
+def _setup_alert_automation(
+    web_pg_hook, cvss_threshold=7.0, triggers=None, actions=None
+):
     """Insert an alert automation with cvss_gte condition and change_status + assign_user actions."""
     config = {
-        "triggers": [],
+        "triggers": [] if triggers is None else triggers,
         "conditions": {"type": "cvss_gte", "value": cvss_threshold},
-        "actions": [
+        "actions": actions
+        or [
             {"type": "change_status", "value": "in_triage", "label": "In Triage"},
             {"type": "assign_user", "value": USER_ID, "username": "testuser"},
         ],
@@ -112,12 +148,14 @@ def _setup_report_automation(
     schedule_time="09:00:00",
     frequency="daily",
     schedule_weekday=None,
+    actions=None,
 ):
     """Insert a report automation with daily schedule at the given time."""
     config = {
         "triggers": [],
         "conditions": {"type": "cvss_gte", "value": 0},
-        "actions": [
+        "actions": actions
+        or [
             {"type": "generate_report", "value": True},
         ],
     }
@@ -233,7 +271,7 @@ def test_alert_automation_full_lifecycle(
         "SELECT automation_id, matched_cves_count FROM opencve_automation_executions;"
     )
     assert len(executions) >= 1
-    assert executions[0][0] == AUTOMATION_ALERT_ID
+    assert str(executions[0][0]) == AUTOMATION_ALERT_ID
     assert executions[0][1] >= 1
 
     # Verify execution results (change_status + assign_user)
@@ -252,7 +290,7 @@ def test_alert_automation_full_lifecycle(
     )
     assert len(trackers) >= 1
     assert trackers[0][0] == "in_triage"
-    assert trackers[0][1] == USER_ID
+    assert str(trackers[0][1]) == USER_ID
 
 
 @pytest.mark.web_db
@@ -298,6 +336,82 @@ def test_alert_automation_no_match(
         f"SELECT id FROM opencve_cve_trackers WHERE project_id = '{PROJECT_ID}';"
     )
     assert len(trackers) == 0
+
+
+@pytest.mark.web_db
+@pytest.mark.web_redis
+def test_alert_title_change_executes_mapped_notification(
+    tests_path, tmp_path_factory, web_pg_hook, web_redis_hook, override_conf
+):
+    """A title change that matches the trigger and the CVSS condition notifies on each mapped chunk."""
+    override_conf("opencve", "max_automations_map_length", "10")
+    override_conf("opencve", "max_notifications_per_task", "5")
+
+    start = pendulum.datetime(2024, 1, 1, 3, 0, tz="UTC")
+    end = pendulum.datetime(2024, 1, 1, 4, 0, tz="UTC")
+    context = _ctx(start, end)
+    end_adj = end.subtract(seconds=1)
+
+    _setup_org_and_project(web_pg_hook)
+    _setup_notification(web_pg_hook)
+    _setup_alert_automation(
+        web_pg_hook,
+        cvss_threshold=7.0,
+        triggers=["title_changed"],
+        actions=[
+            {"type": "change_status", "value": "in_triage", "label": "In Triage"},
+            {
+                "type": "send_notification",
+                "value": NOTIFICATION_ID,
+                "notification_name": "Email",
+            },
+        ],
+    )
+
+    repo = TestRepo("changes", tests_path, tmp_path_factory)
+    repo.commit(["0001/CVE-2024-6962.v2.json"], hour=3, minute=0)
+    _ingest_cve(repo, context)
+    _run_pipeline_until_automations_loaded(repo, context, web_redis_hook)
+    build_alert_work_items.function(**context)
+
+    action_queue = redis_get(
+        web_redis_hook,
+        REDIS_PREFIX_AUTOMATION_ACTION_QUEUE_ALERT,
+        start,
+        end_adj,
+    )
+    chunks = action_queue.get("chunks", [])
+    assert len(chunks) == 1
+    assert chunks[0][0]["changes"] == [TITLE_CHANGE_ID]
+
+    indices = list_alert_action_chunk_indices.function(**context)
+    assert indices == [0]
+
+    notifier_cls, notifier = _notification_notifier()
+    with patch(
+        "includes.tasks.automations.actions.resolve_notifier_class",
+        return_value=notifier_cls,
+    ):
+        for chunk_index in indices:
+            execute_alert_automation_actions.function(
+                chunk_index=chunk_index, **context
+            )
+
+    notifier.execute.assert_awaited_once()
+    assert TITLE_CHANGE_ID in notifier_cls.call_args.kwargs["changes"]
+
+    results = web_pg_hook.get_records(
+        "SELECT output_type, status FROM opencve_automation_execution_results ORDER BY output_type;"
+    )
+    assert {row[0]: row[1] for row in results} == {
+        "notification_sent": "success",
+        "status_change": "success",
+    }
+
+    trackers = web_pg_hook.get_records(
+        f"SELECT status FROM opencve_cve_trackers WHERE project_id = '{PROJECT_ID}';"
+    )
+    assert [row[0] for row in trackers] == ["in_triage"]
 
 
 # ---------------------------------------------------------------------------
@@ -589,3 +703,82 @@ def test_weekly_report_automation_due_at_scheduled_time(
     )
     assert pendulum.instance(window_start) == period_window["start"]
     assert pendulum.instance(window_end) == period_window["end"]
+
+
+@pytest.mark.web_db
+@pytest.mark.web_redis
+def test_report_notification_sent_when_due(
+    tests_path, tmp_path_factory, web_pg_hook, web_redis_hook, override_conf
+):
+    """A report accumulated the day before sends its notification when the schedule hour is reached."""
+    override_conf("opencve", "max_automations_map_length", "10")
+    override_conf("opencve", "max_notifications_per_task", "5")
+
+    _setup_org_and_project(web_pg_hook)
+    _setup_notification(web_pg_hook)
+    _setup_report_automation(
+        web_pg_hook,
+        schedule_time="09:00:00",
+        frequency="daily",
+        actions=[
+            {"type": "generate_report", "value": True},
+            {
+                "type": "send_notification",
+                "value": NOTIFICATION_ID,
+                "notification_name": "Email",
+            },
+        ],
+    )
+
+    hour1_start = pendulum.datetime(2024, 1, 1, 1, 0, tz="UTC")
+    hour1_end = pendulum.datetime(2024, 1, 1, 2, 0, tz="UTC")
+    hour1_ctx = _ctx(hour1_start, hour1_end)
+
+    repo = TestRepo("changes", tests_path, tmp_path_factory)
+    repo.commit(["0001/CVE-2024-6962.v1.json"], hour=1, minute=0)
+
+    with patch("includes.utils.KB_LOCAL_REPO", repo.repo_path):
+        ProcessKbOperator(task_id="kb1").execute(hour1_ctx)
+
+    with patch("includes.utils.KB_LOCAL_REPO", repo.repo_path), patch(
+        "includes.tasks.reports.KB_LOCAL_REPO", repo.repo_path
+    ):
+        collect_hourly_changes.function(**hour1_ctx)
+
+    resolve_subscriptions.function(**hour1_ctx)
+    load_enabled_automations.function(**hour1_ctx)
+    build_report_content_hourly.function(**hour1_ctx)
+    upsert_report_content_and_entries.function(**hour1_ctx)
+
+    reports = web_pg_hook.get_records(
+        f"""
+        SELECT id FROM opencve_reports
+        WHERE project_id = '{PROJECT_ID}' AND automation_id = '{AUTOMATION_REPORT_ID}';
+        """
+    )
+    assert len(reports) == 1
+
+    due_start = pendulum.datetime(2024, 1, 2, 8, 0, tz="UTC")
+    due_end = pendulum.datetime(2024, 1, 2, 9, 0, tz="UTC")
+    due_ctx = _ctx(due_start, due_end)
+
+    evaluate_report_due_in_automation_timezone.function(**due_ctx)
+    build_report_notification_payload.function(**due_ctx)
+
+    notifier_cls, notifier = _notification_notifier()
+    with patch(
+        "includes.tasks.automations.actions.resolve_notifier_class",
+        return_value=notifier_cls,
+    ):
+        execute_report_due_automation_actions.function(**due_ctx)
+
+    notifier.execute.assert_awaited_once()
+    assert notifier_cls.call_args.kwargs["report_content"]["cve_count"] >= 1
+
+    results = web_pg_hook.get_records(
+        "SELECT output_type, status FROM opencve_automation_execution_results ORDER BY output_type;"
+    )
+    assert {row[0]: row[1] for row in results} == {
+        "notification_sent": "success",
+        "report": "success",
+    }

@@ -518,7 +518,7 @@ def test_clean_reports_deletes_expired(web_pg_hook, override_conf):
     remaining_reports = web_pg_hook.get_records(
         "SELECT id FROM opencve_reports ORDER BY id;"
     )
-    assert remaining_reports == [(old_report_id,), (new_report_id,)]
+    assert [str(row[0]) for row in remaining_reports] == [old_report_id, new_report_id]
 
     # Clean the reports
     reports_module.clean_reports()
@@ -527,12 +527,12 @@ def test_clean_reports_deletes_expired(web_pg_hook, override_conf):
     remaining_reports = web_pg_hook.get_records(
         "SELECT id FROM opencve_reports ORDER BY id;"
     )
-    assert remaining_reports == [(new_report_id,)]
+    assert [str(row[0]) for row in remaining_reports] == [new_report_id]
 
     remaining_links = web_pg_hook.get_records(
         "SELECT report_id FROM opencve_reports_changes ORDER BY report_id;"
     )
-    assert remaining_links == [(new_report_id,)]
+    assert [str(row[0]) for row in remaining_links] == [new_report_id]
 
 
 @pytest.mark.web_db
@@ -968,7 +968,7 @@ def test_summarize_weekly_reports_filters_by_date(web_pg_hook):
         parameters={"current_ts": "2025-01-20T00:00:00+00:00"},
     )
 
-    returned_report_ids = [r[0] for r in results]
+    returned_report_ids = [str(r[0]) for r in results]
     assert old_report_id in returned_report_ids
     assert recent_report_id not in returned_report_ids
 
@@ -1032,7 +1032,7 @@ def test_summarize_weekly_reports_skips_already_summarized(web_pg_hook):
         parameters={"current_ts": "2025-01-20T00:00:00+00:00"},
     )
 
-    returned_report_ids = [r[0] for r in results]
+    returned_report_ids = [str(r[0]) for r in results]
     assert report_id not in returned_report_ids
 
 
@@ -1134,7 +1134,7 @@ def test_summarize_daily_reports_filters_by_date(web_pg_hook):
         parameters={"day": "2025-01-19"},
     )
 
-    returned_report_ids = [r[0] for r in results]
+    returned_report_ids = [str(r[0]) for r in results]
     assert yesterday_report_id in returned_report_ids
     assert older_report_id not in returned_report_ids
     assert weekly_report_id not in returned_report_ids

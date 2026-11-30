@@ -28,7 +28,7 @@ def upsert_tracker_records(
 
     cve_records = postgres_hook.get_records(
         sql=SQL_CVE_ID_BY_CVE_ID,
-        parameters={"cve_ids": tuple(cve_id_strings)},
+        parameters={"cve_ids": list(cve_id_strings)},
     )
     cve_uuid_map = {record[1]: record[0] for record in cve_records}
 
