@@ -248,6 +248,34 @@ verify-container-versions() {
     log "> Container versions match OPENCVE_VERSION=$_EXPECTED $_DONE"
 }
 
+# Resolve the remote commit for OPENCVE_VERSION.
+# Dockerfiles git-clone that ref; the branch *name* is a stable cache key, so
+# passing the SHA as OPENCVE_GIT_SHA rebuilds clone/pip without --no-cache
+# (which would also redo apt-get and often fails on mirrors).
+resolve-opencve-git-sha() {
+    local _REPO _VERSION _SHA=""
+    _REPO=$(read-env-var OPENCVE_REPOSITORY || true)
+    _VERSION=$(read-env-var OPENCVE_VERSION || true)
+    _REPO="${_REPO:-https://github.com/opencve/opencve.git}"
+    _VERSION="${_VERSION:-master}"
+
+    if command -v git >/dev/null 2>&1; then
+        _SHA=$(git ls-remote "$_REPO" "$_VERSION" 2>/dev/null | awk '{print $1; exit}')
+    fi
+    if [[ -z "$_SHA" ]] && command -v curl >/dev/null 2>&1; then
+        local _SLUG
+        _SLUG=$(printf '%s' "$_REPO" | sed -E 's#^https?://github.com/##; s#\.git$##')
+        _SHA=$(curl -fsSL "https://api.github.com/repos/${_SLUG}/commits/${_VERSION}" 2>/dev/null \
+            | sed -n 's/.*"sha": "\([a-f0-9]\{40\}\)".*/\1/p' | head -1)
+    fi
+    if [[ -z "$_SHA" ]]; then
+        log "$_RED ERROR: unable to resolve commit SHA for ${_REPO} @ ${_VERSION}."
+        exit 1
+    fi
+    export OPENCVE_GIT_SHA="$_SHA"
+    log "> image build pinned to ${_VERSION} @ ${_SHA:0:12} $_DONE"
+}
+
 # Update OPENCVE_VERSION in docker/.env.
 update-opencve-version-in-env() {
     step-header "Update OpenCVE version in .env"
@@ -277,17 +305,98 @@ unpause-all-dags() {
     done
 }
 
+# Run a command in the scheduler with a TTY-less exec. PYTHONWARNINGS=ignore
+# keeps Airflow 3 FutureWarning (log_filename_template, …) off parsed stdout.
+airflow-scheduler-exec() {
+    docker compose exec -T -e PYTHONWARNINGS=ignore airflow-scheduler "$@"
+}
+
+# Airflow major version running in the scheduler container (2 or 3).
+# Prefer AIRFLOW_VERSION from the official image env; fall back to parsing a
+# x.y.z token from `airflow version` (never head -1: a warning can come first).
+airflow-scheduler-major-version() {
+    local _VERSION=""
+    _VERSION=$(airflow-scheduler-exec printenv AIRFLOW_VERSION 2>/dev/null | tr -d '\r' | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | tail -1 || true)
+    if [[ -z "$_VERSION" ]]; then
+        _VERSION=$(airflow-scheduler-exec airflow version 2>/dev/null | tr -d '\r' | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | tail -1 || true)
+    fi
+    if [[ "$_VERSION" =~ ^([0-9]+)\. ]]; then
+        echo "${BASH_REMATCH[1]}"
+        return 0
+    fi
+    return 1
+}
+
+# Count running dag runs for DAG_ID; non-zero exit if list-runs fails.
+# JSON is parsed in the scheduler container (python3 is not required on the host).
+count-running-dag-runs() {
+    local _DAG="$1"
+    local _MAJOR="$2"
+    local _LIST_CMD
+
+    if [[ "$_MAJOR" == "2" ]]; then
+        _LIST_CMD="airflow dags list-runs -d $(printf '%q' "$_DAG") --state running -o json"
+    else
+        _LIST_CMD="airflow dags list-runs $(printf '%q' "$_DAG") --state running -o json"
+    fi
+
+    airflow-scheduler-exec bash -c "
+        set -e
+        _OUTPUT=\$(${_LIST_CMD} 2>/dev/null)
+        printf '%s' \"\$_OUTPUT\" | python3 -c '
+import json, sys
+raw = sys.stdin.read()
+start = raw.find(\"[\")
+brace = raw.find(\"{\")
+if start == -1 or (brace != -1 and brace < start):
+    start = brace
+raw = raw[start:].strip() if start != -1 else raw.strip()
+if not raw or raw.lower().startswith(\"no data\"):
+    print(0)
+    raise SystemExit(0)
+try:
+    data = json.loads(raw)
+except json.JSONDecodeError:
+    raise SystemExit(2)
+if isinstance(data, list):
+    print(len(data))
+elif isinstance(data, dict):
+    runs = data.get(\"dag_runs\") or data.get(\"items\") or []
+    print(len(runs) if isinstance(runs, list) else 0)
+else:
+    print(0)
+'
+    "
+}
+
 # Wait for running Airflow DAG tasks to finish before upgrading.
 wait-for-running-dag-runs() {
     local _TIMEOUT=300
     local _ELAPSED=0
+    local _MAJOR
+
     step-header "Wait for running DAG tasks to finish"
+    if ! docker compose exec -T airflow-scheduler true >/dev/null 2>&1; then
+        log "> airflow-scheduler is not running, skip wait $_DONE"
+        return 0
+    fi
+    if ! _MAJOR=$(airflow-scheduler-major-version); then
+        log "$_RED ERROR: unable to detect Airflow version in scheduler container."
+        exit 1
+    fi
+
     while [[ $_ELAPSED -lt $_TIMEOUT ]]; do
         local _RUNNING=0
-        local _DAG _OUTPUT _COUNT
+        local _DAG _COUNT _EXIT
         for _DAG in "${_AIRFLOW_DAGS[@]}"; do
-            _OUTPUT=$(docker compose exec -T airflow-scheduler airflow dags list-runs -d "$_DAG" --state running -o plain 2>/dev/null || true)
-            _COUNT=$(printf '%s\n' "$_OUTPUT" | awk 'NR>1 && NF { count++ } END { print count+0 }')
+            set +e
+            _COUNT=$(count-running-dag-runs "$_DAG" "$_MAJOR")
+            _EXIT=$?
+            set -e
+            if [[ $_EXIT -ne 0 ]]; then
+                log "$_RED ERROR: failed to list running dag runs for $_DAG (exit $_EXIT)."
+                exit 1
+            fi
             _RUNNING=$((_RUNNING + _COUNT))
         done
         if [[ "$_RUNNING" -eq 0 ]]; then
@@ -298,6 +407,18 @@ wait-for-running-dag-runs() {
         _ELAPSED=$((_ELAPSED + 10))
     done
     log "$_YELLOW Warning: timed out waiting for running DAG tasks. Continuing upgrade."
+}
+
+# Stop all Airflow containers before migrating the metadata database.
+# airflow-webserver is stopped separately: it is gone from compose after Airflow 3
+# and must not abort stopping scheduler/worker.
+stop-airflow-services() {
+    step-header "Stop Airflow services"
+    display-and-exec "stopping Airflow scheduler and workers" -q \
+        docker compose stop airflow-scheduler airflow-worker airflow-init
+    docker compose stop airflow-apiserver airflow-dag-processor >/dev/null 2>&1 || true
+    docker compose stop airflow-webserver >/dev/null 2>&1 || true
+    log "> Airflow services stopped $_DONE"
 }
 
 # Function to add configuration files
@@ -391,15 +512,17 @@ add-config-files() {
     log "\n $_ROCKET You can now run: ./install.sh start"
 }
 
-# Build all OpenCVE Docker images without using the cache.
+# Build all OpenCVE Docker images (clone layer busted via OPENCVE_GIT_SHA).
 docker-build() {
     step-header "Docker compose build"
-    display-and-exec "building OpenCVE docker images" docker compose build --no-cache
+    resolve-opencve-git-sha
+    display-and-exec "building OpenCVE docker images" docker compose build
 }
 
 # Start the Docker stack, run migrations, and collect static files.
 docker-up() {
     step-header "Docker compose up"
+    resolve-opencve-git-sha
     display-and-exec "starting OpenCVE docker stack" docker compose up -d --build --wait
 
     step-header "Apply Django webserver DB migration"
@@ -556,12 +679,15 @@ upgrade-stack() {
 
     pause-all-dags
     wait-for-running-dag-runs
+    stop-airflow-services
 
     step-header "Start infrastructure services"
     display-and-exec "starting postgres and redis" docker compose up -d postgres redis
 
     step-header "Rebuild and start webserver"
-    display-and-exec "starting webserver" docker compose up -d --build --wait webserver
+    resolve-opencve-git-sha
+    display-and-exec "building webserver image" docker compose build webserver
+    display-and-exec "starting webserver" docker compose up -d --wait webserver
 
     step-header "Apply Django webserver DB migration"
     display-and-exec "migrating DB schema with latest changes" -q docker compose exec webserver python manage.py migrate
@@ -570,8 +696,10 @@ upgrade-stack() {
     display-and-exec "collecting latest static files" -q docker compose exec webserver python manage.py collectstatic --no-input
 
     step-header "Rebuild and start Airflow and nginx"
-    display-and-exec "starting Airflow stack and nginx" docker compose up -d --build --wait \
-        airflow-init airflow-webserver airflow-scheduler airflow-worker nginx
+    display-and-exec "building Airflow images" docker compose build \
+        airflow-init airflow-apiserver airflow-dag-processor airflow-scheduler airflow-worker
+    display-and-exec "starting Airflow stack and nginx" docker compose up -d --wait --remove-orphans \
+        airflow-init airflow-apiserver airflow-dag-processor airflow-scheduler airflow-worker nginx
 
     verify-container-versions
 

@@ -3,6 +3,16 @@
 # For local DAG hot-reload during development, use docker-compose.override.yaml.
 ---
 name: opencve
+# Airflow 3 defaults applied even when docker/.env was created under Airflow 2.
+# Values already present in .env win via ${VAR:-default} substitution.
+x-airflow-common-env: &airflow-common-env
+  AIRFLOW__CORE__EXECUTOR: ${AIRFLOW__CORE__EXECUTOR:-CeleryExecutor}
+  AIRFLOW__CORE__AUTH_MANAGER: ${AIRFLOW__CORE__AUTH_MANAGER:-airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager}
+  AIRFLOW__CORE__EXECUTION_API_SERVER_URL: ${AIRFLOW__CORE__EXECUTION_API_SERVER_URL:-http://airflow-apiserver:8080/execution/}
+  AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW__API_AUTH__JWT_SECRET:-opencve_airflow_jwt_secret}
+  AIRFLOW__API_AUTH__JWT_ISSUER: ${AIRFLOW__API_AUTH__JWT_ISSUER:-airflow}
+  AIRFLOW__CORE__CREATE_CRON_DATA_INTERVALS: ${AIRFLOW__CORE__CREATE_CRON_DATA_INTERVALS:-True}
+
 x-airflow-common: &airflow-common
   build:
     context: ..
@@ -10,8 +20,11 @@ x-airflow-common: &airflow-common
     args:
       - OPENCVE_REPOSITORY=${OPENCVE_REPOSITORY}
       - OPENCVE_VERSION=${OPENCVE_VERSION}
+      - OPENCVE_GIT_SHA=${OPENCVE_GIT_SHA:-unknown}
   env_file:
     - .env
+  environment:
+    <<: *airflow-common-env
   volumes:
     - ../scheduler/airflow.cfg:/opt/airflow/airflow.cfg:ro
     - repositories:/home/airflow/repositories/
@@ -23,13 +36,13 @@ x-airflow-common: &airflow-common
       condition: service_healthy
 
 services:
-  airflow-webserver:
+  airflow-apiserver:
     <<: *airflow-common
-    command: webserver
+    command: api-server
     ports:
       - "${AIRFLOW_WEBSERVER_PORT:-8080}:8080"
     healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
       interval: 60s
       timeout: 30s
       retries: 5
@@ -53,6 +66,20 @@ services:
       airflow-init:
         condition: service_completed_successfully
 
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 60s
+      timeout: 30s
+      retries: 5
+      start_period: 30s
+    restart: on-failure
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
   airflow-worker:
     <<: *airflow-common
     command: celery worker
@@ -65,11 +92,14 @@ services:
       retries: 5
       start_period: 30s
     environment:
+      <<: *airflow-common-env
       # Required to handle warm shutdown of the celery workers properly
       # See https://airflow.apache.org/docs/docker-stack/entrypoint.html#signal-propagation
       DUMB_INIT_SETSID: "0"
     restart: on-failure
     depends_on:
+      airflow-apiserver:
+        condition: service_healthy
       airflow-init:
         condition: service_completed_successfully
 
@@ -81,6 +111,7 @@ services:
       - -c
       - exec /entrypoint airflow version
     environment:
+      <<: *airflow-common-env
       _AIRFLOW_DB_MIGRATE: 'true'
       _AIRFLOW_WWW_USER_CREATE: 'true'
       _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME:-airflow}
@@ -96,6 +127,7 @@ services:
       args:
         - OPENCVE_REPOSITORY=${OPENCVE_REPOSITORY}
         - OPENCVE_VERSION=${OPENCVE_VERSION}
+        - OPENCVE_GIT_SHA=${OPENCVE_GIT_SHA:-unknown}
         - GUNICORN_CMD_ARGS=${GUNICORN_CMD_ARGS}
     volumes:
       - ../web/opencve/conf/.env:/app/opencve/web/opencve/conf/.env:ro

@@ -12,7 +12,10 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y \
 
 WORKDIR /app
 
-RUN git clone --depth 1 -b "${OPENCVE_VERSION}" --single-branch "${OPENCVE_REPOSITORY}"
+ARG OPENCVE_GIT_SHA=unknown
+
+RUN git clone --depth 1 -b "${OPENCVE_VERSION}" --single-branch "${OPENCVE_REPOSITORY}" \
+    && echo "OPENCVE_GIT_SHA=${OPENCVE_GIT_SHA}"
 
 RUN python3 -m venv /app/venv
 

@@ -2,7 +2,7 @@ import json
 import os
 
 from includes.constants import KB_LOCAL_REPO
-from psycopg2.extras import Json
+from psycopg.types.json import Jsonb
 
 
 class DiffHandler:
@@ -48,9 +48,9 @@ class DiffHandler:
             "updated": data["updated"]["data"],
             "description": data["description"]["data"],
             "title": data["title"]["data"],
-            "metrics": Json(data["metrics"]),
-            "vendors": Json(data["vendors"]["data"]),
-            "weaknesses": Json(data["weaknesses"]["data"]),
+            "metrics": Jsonb(data["metrics"]),
+            "vendors": Jsonb(data["vendors"]["data"]),
+            "weaknesses": Jsonb(data["weaknesses"]["data"]),
         }
 
         changes = []
@@ -68,6 +68,6 @@ class DiffHandler:
                     "event_types": [e["type"] for e in change["data"]],
                 }
             )
-        payload["changes"] = Json(changes)
+        payload["changes"] = Jsonb(changes)
 
         return payload

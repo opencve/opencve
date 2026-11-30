@@ -5,7 +5,7 @@ import time
 from copy import deepcopy
 
 from airflow.configuration import conf
-from airflow.decorators import task
+from airflow.sdk import task
 from airflow.exceptions import AirflowSkipException, AirflowConfigException
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.redis.hooks.redis import RedisHook

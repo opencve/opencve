@@ -9,7 +9,7 @@ import pytest
 AIRFLOW_HOME = os.path.dirname(os.path.dirname(__file__))
 os.environ["AIRFLOW_HOME"] = AIRFLOW_HOME
 
-from airflow import DAG
+from airflow.sdk import DAG
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.redis.hooks.redis import RedisHook
 from airflow.utils import db as airflow_db

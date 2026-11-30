@@ -21,7 +21,10 @@ default_timezone = utc
 # ``SequentialExecutor``, ``LocalExecutor``, ``CeleryExecutor``, ``DaskExecutor``,
 # ``KubernetesExecutor``, ``CeleryKubernetesExecutor`` or the
 # full import path to the class when using a custom executor.
-executor = LocalExecutor
+executor = CeleryExecutor
+
+# Keep hourly/daily cron schedules on data-interval timetables (OpenCVE DAG logic).
+create_cron_data_intervals = True
 
 # This defines the maximum number of task instances that can run concurrently per scheduler in
 # Airflow, regardless of the worker count. Generally this value, multiplied by the number of

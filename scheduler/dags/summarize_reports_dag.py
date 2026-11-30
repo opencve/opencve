@@ -2,7 +2,7 @@ from datetime import timedelta
 
 import pendulum
 from airflow.configuration import conf
-from airflow import DAG
+from airflow.sdk import DAG
 
 from includes.tasks.reports import summarize_reports, summarize_weekly_reports
 

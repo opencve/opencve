@@ -67,7 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.13"]
     services:
       postgres_web:
         image: postgres
@@ -116,8 +116,10 @@ jobs:
           cd scheduler
           python -m venv venv_scheduler
           source venv_scheduler/bin/activate
-          pip install -r requirements.txt
-          pip install pytest==8.3.2
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt \
+            --constraint https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.13.txt
+          pip install -r tests/requirements.txt
       - name: Execute tests
         run: |
           cd scheduler
