@@ -1,3 +1,6 @@
+import json
+import uuid
+
 import pytest
 
 from includes.storage import (
@@ -7,7 +10,15 @@ from includes.storage import (
     automation_action_queue_prefix,
     REDIS_PREFIX_AUTOMATION_ACTION_QUEUE_ALERT,
     REDIS_PREFIX_AUTOMATION_ACTION_QUEUE_REPORT_DUE,
+    _RedisJsonEncoder,
 )
+
+
+def test_redis_json_encoder_stringifies_uuid_values():
+    """psycopg3 returns uuid.UUID; Redis JSON only accepts JSON types."""
+    project_id = uuid.UUID("23714e97-b6ec-4e43-980c-3303d95ec7fa")
+    encoded = json.dumps({"id": project_id}, cls=_RedisJsonEncoder)
+    assert json.loads(encoded) == {"id": str(project_id)}
 
 
 def test_run_interval_key():

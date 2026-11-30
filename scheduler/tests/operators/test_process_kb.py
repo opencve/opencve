@@ -45,7 +45,7 @@ def test_process_kb_operator_interval_end_subtract_one_second(mock_repo):
 
 
 @patch.object(ProcessKbOperator, "process_commit")
-def test_process_kb_operator_find_commits(_, caplog, tests_path, tmp_path_factory):
+def test_process_kb_operator_find_commits(_, capsys, tests_path, tmp_path_factory):
     repo = TestRepo("example", tests_path, tmp_path_factory)
     repo.commit(["a/"], hour=1, minute=00)
     repo.commit(["b/"], hour=2, minute=00)
@@ -61,7 +61,7 @@ def test_process_kb_operator_find_commits(_, caplog, tests_path, tmp_path_factor
                 "data_interval_end": pendulum.datetime(2024, 1, 1, 13, tz="UTC"),
             }
         )
-        assert "No commit found" in caplog.text
+        assert "No commit found" in capsys.readouterr().out
 
         # One commit between 01:00 and 01:59:59
         operator = ProcessKbOperator(task_id="parse_test")
@@ -71,7 +71,7 @@ def test_process_kb_operator_find_commits(_, caplog, tests_path, tmp_path_factor
                 "data_interval_end": pendulum.datetime(2024, 1, 1, 2, tz="UTC"),
             }
         )
-        assert "Found 1 commit(s)" in caplog.text
+        assert "Found 1 commit(s)" in capsys.readouterr().out
 
         # Two commits between 02:00 and 02:59:59
         operator = ProcessKbOperator(task_id="parse_test")
@@ -81,7 +81,7 @@ def test_process_kb_operator_find_commits(_, caplog, tests_path, tmp_path_factor
                 "data_interval_end": pendulum.datetime(2024, 1, 1, 3, tz="UTC"),
             }
         )
-        assert "Found 2 commit(s)" in caplog.text
+        assert "Found 2 commit(s)" in capsys.readouterr().out
 
 
 @patch.object(ProcessKbOperator, "process_commit")

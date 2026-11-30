@@ -1,5 +1,7 @@
-import pendulum
+import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pendulum
 
 from includes.tasks.automations import (
     ALL_CHUNKS_INDEX,
@@ -398,6 +400,30 @@ def test_build_trackers_cache_batches_by_project():
         "assignee_id": "user-1",
     }
     assert cache["proj-b"]["CVE-2024-0002"]["status"] == "resolved"
+
+
+def test_build_trackers_cache_stringifies_uuid_keys():
+    """psycopg3 returns uuid.UUID; the cache is keyed by Redis string ids."""
+    project_id = uuid.UUID("23714e97-b6ec-4e43-980c-3303d95ec7fa")
+    assignee_id = uuid.UUID("11111111-1111-1111-1111-111111111111")
+    project_changes = {str(project_id): ["change-1"]}
+    changes_details = {"change-1": {"cve_id": "CVE-2026-107203"}}
+    postgres_hook = type(
+        "Hook",
+        (),
+        {
+            "get_records": lambda self, sql, parameters: [
+                (project_id, "CVE-2026-107203", "in_triage", assignee_id)
+            ]
+        },
+    )()
+
+    cache = build_trackers_cache(postgres_hook, project_changes, changes_details)
+
+    assert cache[str(project_id)]["CVE-2026-107203"] == {
+        "status": "in_triage",
+        "assignee_id": str(assignee_id),
+    }
 
 
 def test_build_trackers_cache_empty_projects():

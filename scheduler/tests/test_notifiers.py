@@ -5,6 +5,7 @@ import json
 import pendulum
 import pytest
 import aiohttp
+import aiosmtplib
 import asyncio
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -573,9 +574,10 @@ def test_email_notifier_template_context_created_by_and_unsubscribe_url(
         },
     )
 
-    with patch("includes.notifiers.KB_LOCAL_REPO", repo.repo_path), patch(
-        "includes.notifiers.conf"
-    ) as mock_conf:
+    with (
+        patch("includes.notifiers.KB_LOCAL_REPO", repo.repo_path),
+        patch("includes.notifiers.conf") as mock_conf,
+    ):
         mock_conf.get.return_value = "https://opencve.example.com"
         context = notif.get_template_context()
 
@@ -844,6 +846,88 @@ async def test_webhook_notifier_send_timeout_error(tests_path, tmp_path_factory)
     assert result["details"]["summary"] == "Request timed out"
 
 
+def _email_notifier():
+    notification = {
+        "project_name": "test-project",
+        "organization_name": "test-org",
+        "notification_name": "test-notif",
+        "notification_conf": {"extras": {"email": "user@example.com"}},
+    }
+    return EmailNotifier(
+        semaphore=asyncio.Semaphore(1),
+        session=None,
+        notification=notification,
+        changes=[],
+        changes_details={},
+        period={"start": "2024-01-01", "end": "2024-01-02"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_email_notifier_send_success():
+    """A successful send returns delivered and passes the message to the SMTP client."""
+    notifier = _email_notifier()
+    message = MagicMock()
+
+    with (
+        patch.object(
+            notifier,
+            "get_template_context",
+            return_value={"project": "test-project", "title": "1 change"},
+        ),
+        patch(
+            "includes.notifiers.get_smtp_message",
+            new=AsyncMock(return_value=message),
+        ),
+        patch(
+            "includes.notifiers.get_smtp_conf",
+            return_value={"hostname": "smtp.example.com", "port": 587},
+        ),
+        patch(
+            "includes.notifiers.aiosmtplib.send",
+            new=AsyncMock(return_value=({}, "250 OK")),
+        ) as send,
+    ):
+        result = await notifier.send()
+
+    assert result["status"] == "success"
+    assert result["details"]["status"] == "delivered"
+    assert result["details"]["response_body"] == "250 OK"
+    send.assert_awaited_once()
+    assert send.await_args.args[0] is message
+    assert send.await_args.kwargs["hostname"] == "smtp.example.com"
+
+
+@pytest.mark.asyncio
+async def test_email_notifier_send_smtp_exception():
+    """An SMTPException is reported as a failed notification."""
+    notifier = _email_notifier()
+
+    with (
+        patch.object(
+            notifier,
+            "get_template_context",
+            return_value={"project": "test-project", "title": "1 change"},
+        ),
+        patch(
+            "includes.notifiers.get_smtp_message",
+            new=AsyncMock(return_value=MagicMock()),
+        ),
+        patch(
+            "includes.notifiers.get_smtp_conf",
+            return_value={"hostname": "smtp.example.com"},
+        ),
+        patch(
+            "includes.notifiers.aiosmtplib.send",
+            new=AsyncMock(side_effect=aiosmtplib.SMTPException("mailbox unavailable")),
+        ),
+    ):
+        result = await notifier.send()
+
+    assert result["status"] == "failed"
+    assert "mailbox unavailable" in result["details"]["summary"]
+
+
 # Tests for SlackNotifier
 
 
@@ -965,9 +1049,10 @@ def test_slack_notifier_format_slack_blocks_uses_web_base_url(
         },
     )
 
-    with patch("includes.notifiers.KB_LOCAL_REPO", repo.repo_path), patch(
-        "includes.notifiers.conf"
-    ) as mock_conf:
+    with (
+        patch("includes.notifiers.KB_LOCAL_REPO", repo.repo_path),
+        patch("includes.notifiers.conf") as mock_conf,
+    ):
         mock_conf.get.return_value = "https://opencve.example.com"
         messages = notifier.format_slack_blocks()
 

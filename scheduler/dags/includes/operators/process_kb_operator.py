@@ -1,6 +1,6 @@
 import re
 
-from airflow.models.baseoperator import BaseOperator
+from airflow.sdk import BaseOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from git.objects.commit import Commit
 

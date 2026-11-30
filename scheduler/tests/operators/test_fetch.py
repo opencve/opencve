@@ -57,7 +57,7 @@ def test_fetch_operator_repo_no_remotes(mock, tests_path, tmp_path_factory):
 
 @patch("includes.operators.KindOperator.REPOS_PATH", new_callable=PropertyMock)
 def test_fetch_operator_no_change_when_remote_is_current(
-    mock_paths, tests_path, tmp_path, tmp_path_factory, caplog
+    mock_paths, tests_path, tmp_path, tmp_path_factory, capsys
 ):
     """GitFetchOperator leaves HEAD unchanged and logs when origin already matches the clone."""
     clone_path, _, _ = _make_tracked_clone(tests_path, tmp_path, tmp_path_factory)
@@ -71,12 +71,12 @@ def test_fetch_operator_no_change_when_remote_is_current(
 
     repo_after = git.Repo(clone_path)
     assert repo_after.head.commit == head_before
-    assert "No change detected" in caplog.text
+    assert "No change detected" in capsys.readouterr().out
 
 
 @patch("includes.operators.KindOperator.REPOS_PATH", new_callable=PropertyMock)
 def test_fetch_operator_fetches_and_resets_to_remote(
-    mock_paths, tests_path, tmp_path, tmp_path_factory, caplog
+    mock_paths, tests_path, tmp_path, tmp_path_factory, capsys
 ):
     """GitFetchOperator advances HEAD to match origin after new commits are pushed to the remote."""
     clone_path, publisher, branch = _make_tracked_clone(
@@ -96,7 +96,7 @@ def test_fetch_operator_fetches_and_resets_to_remote(
     consumer = git.Repo(clone_path)
     assert consumer.head.commit != head_before
     assert consumer.head.commit == publisher.repo.head.commit
-    assert "New HEAD is" in caplog.text
+    assert "New HEAD is" in capsys.readouterr().out
 
 
 @patch("includes.operators.KindOperator.REPOS_PATH", new_callable=PropertyMock)

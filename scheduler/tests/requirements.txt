@@ -1,3 +1,3 @@
+# Test-only packages. Install *after* scheduler/requirements.txt.
 pytest==8.3.2
 pytest-asyncio==0.25.1
-pendulum==3.1.0

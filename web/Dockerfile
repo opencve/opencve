@@ -1,7 +1,7 @@
 FROM python:3.12-slim-trixie AS base
 
-# Builder
-FROM base AS builder
+# Source
+FROM base AS source
 
 ARG OPENCVE_REPOSITORY="https://github.com/opencve/opencve.git"
 ARG OPENCVE_VERSION="master"
@@ -12,7 +12,13 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y \
 
 WORKDIR /app
 
-RUN git clone --depth 1 -b "${OPENCVE_VERSION}" --single-branch "${OPENCVE_REPOSITORY}"
+ARG OPENCVE_GIT_SHA=unknown
+
+RUN git clone --depth 1 -b "${OPENCVE_VERSION}" --single-branch "${OPENCVE_REPOSITORY}" \
+    && echo "OPENCVE_GIT_SHA=${OPENCVE_GIT_SHA}"
+
+# Builder
+FROM base AS builder
 
 RUN python3 -m venv /app/venv
 
@@ -20,7 +26,10 @@ ENV PATH="/app/venv/bin:$PATH"
 
 RUN python3 -m pip install --upgrade pip
 
-RUN python3 -m pip install -r opencve/web/requirements.txt
+# Copy only requirements.txt from the clone, so a code change reuses the cached pip layer.
+COPY --from=source /app/opencve/web/requirements.txt /app/requirements.txt
+
+RUN python3 -m pip install -r /app/requirements.txt
 
 # OpenCVE Image
 FROM base
@@ -34,7 +43,7 @@ LABEL maintainer="dev@opencve.io"
 LABEL url="${OPENCVE_REPOSITORY}"
 
 COPY --from=builder /app/venv /app/venv
-COPY --from=builder /app/opencve/web /app/opencve/web
+COPY --from=source /app/opencve/web /app/opencve/web
 
 ENV PATH="/app/venv/bin:$PATH"
 ENV GUNICORN_CMD_ARGS="${GUNICORN_CMD_ARGS}"

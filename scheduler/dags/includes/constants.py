@@ -419,7 +419,7 @@ FROM
   JOIN opencve_organizations AS organizations ON organizations.id = projects.organization_id
 WHERE
   automations.is_enabled = 't'
-  AND projects.id IN %(projects)s
+  AND projects.id = ANY(%(projects)s::uuid[])
 ORDER BY automations.name ASC;
 """
 
@@ -458,15 +458,15 @@ SELECT
 SQL_CVE_ID_BY_CVE_ID = """
 SELECT id, cve_id, created_at
 FROM opencve_cves
-WHERE cve_id IN %(cve_ids)s;
+WHERE cve_id = ANY(%(cve_ids)s);
 """
 
 SQL_CVE_TRACKER_STATUS_BATCH = """
 SELECT trackers.project_id, cves.cve_id, trackers.status, trackers.assignee_id
 FROM opencve_cve_trackers AS trackers
 JOIN opencve_cves AS cves ON trackers.cve_id = cves.id
-WHERE trackers.project_id IN %(project_ids)s
-  AND cves.cve_id IN %(cve_ids)s;
+WHERE trackers.project_id = ANY(%(project_ids)s::uuid[])
+  AND cves.cve_id = ANY(%(cve_ids)s);
 """
 
 SQL_NOTIFICATION_BY_IDS = """
@@ -476,7 +476,7 @@ SELECT
     notifications.type,
     notifications.configuration
 FROM opencve_notifications AS notifications
-WHERE notifications.id IN %(notification_ids)s
+WHERE notifications.id = ANY(%(notification_ids)s::uuid[])
   AND notifications.is_enabled = 't';
 """
 
@@ -546,7 +546,7 @@ UPDATE opencve_automations
 SET
   last_execution_at = %(executed_at)s,
   updated_at = NOW()
-WHERE id IN %(automation_ids)s;
+WHERE id = ANY(%(automation_ids)s::uuid[]);
 """
 
 SQL_REPORT_CVES_DETAILS_BY_ID = """

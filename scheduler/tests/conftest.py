@@ -1,20 +1,26 @@
 import json
+import logging
 import os
 import pathlib
+from types import SimpleNamespace
 
-import pendulum
 import pytest
 
 # AIRFLOW_HOME has to be defined before airflow imports
 AIRFLOW_HOME = os.path.dirname(os.path.dirname(__file__))
 os.environ["AIRFLOW_HOME"] = AIRFLOW_HOME
+# Isolate tests from scheduler/airflow.cfg (opencve_scheduler), whose schema
+# can lag behind the Airflow version under test.
+_AIRFLOW_TEST_DB = pathlib.Path("/tmp/opencve-scheduler-unittests.db")
+if _AIRFLOW_TEST_DB.exists():
+    _AIRFLOW_TEST_DB.unlink()
+os.environ["AIRFLOW__DATABASE__SQL_ALCHEMY_CONN"] = f"sqlite:///{_AIRFLOW_TEST_DB}"
 
-from airflow import DAG
+from airflow.exceptions import AirflowSkipException
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.redis.hooks.redis import RedisHook
 from airflow.utils import db as airflow_db
-from airflow.utils.state import DagRunState
-from airflow.utils.types import DagRunType
+from airflow.utils.state import TaskInstanceState
 
 # Override Airflow configuration during tests
 os.environ["AIRFLOW__DATABASE__LOAD_DEFAULT_CONNECTIONS"] = "False"
@@ -34,10 +40,16 @@ os.environ["AIRFLOW__OPENCVE__START_DATE_SYNC_WEAKNESSES"] = "2026-06-08"
 os.environ["AIRFLOW__OPENCVE__NOTIFICATION_REQUEST_TIMEOUT"] = "5"
 
 os.environ["AIRFLOW__OPENCVE__DEVELOPMENT_MODE"] = "False"
-os.environ["AIRFLOW_CONN_OPENCVE_POSTGRES"] = (
-    "postgresql://opencve:opencve@localhost:5432/opencve"
+os.environ.setdefault(
+    "AIRFLOW_CONN_OPENCVE_POSTGRES",
+    "postgresql://opencve:opencve@localhost:5432/opencve",
 )
 os.environ["AIRFLOW_CONN_OPENCVE_REDIS"] = "redis://localhost:6379"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _init_airflow_test_db():
+    airflow_db.initdb()
 
 
 @pytest.fixture(autouse=True)
@@ -92,28 +104,26 @@ def open_file():
 
 @pytest.fixture(scope="function")
 def run_dag_task():
-    def _run_dag_task(task_fn, start, end, params={}):
-        with DAG(
-            dag_id="opencve",
-            schedule="@daily",
-            start_date=pendulum.datetime(2024, 1, 1, tz="UTC"),
-            params=params,
-        ) as dag:
-            task_fn()
+    """Call a @task function with an explicit data interval.
 
-        actual_task_id = dag.tasks[0].task_id
+    Airflow 3's SDK DAG has no create_dagrun(), and DagRun execution goes
+    through the task supervisor. These tests only need the function, the
+    interval, and the skip/success state.
+    """
 
-        dagrun = dag.create_dagrun(
-            state=DagRunState.RUNNING,
-            execution_date=start,
-            data_interval=(start, end),
-            start_date=start,
-            run_type=DagRunType.MANUAL,
-        )
-        ti = dagrun.get_task_instance(task_id=actual_task_id)
-        ti.task = dag.get_task(task_id=actual_task_id)
-        ti.run(ignore_ti_state=True)
-        return ti
+    def _run_dag_task(task_fn, start, end, params=None):
+        context = {
+            "data_interval_start": start,
+            "data_interval_end": end,
+            "params": params or {},
+        }
+        try:
+            task_fn.function(**context)
+        except AirflowSkipException as exc:
+            # The task runner used to log the skip reason; tests still assert it.
+            logging.getLogger("airflow.task").info("%s", exc)
+            return SimpleNamespace(state=TaskInstanceState.SKIPPED)
+        return SimpleNamespace(state=TaskInstanceState.SUCCESS)
 
     return _run_dag_task
 

@@ -21,7 +21,10 @@ default_timezone = utc
 # ``SequentialExecutor``, ``LocalExecutor``, ``CeleryExecutor``, ``DaskExecutor``,
 # ``KubernetesExecutor``, ``CeleryKubernetesExecutor`` or the
 # full import path to the class when using a custom executor.
-executor = LocalExecutor
+executor = CeleryExecutor
+
+# Keep hourly/daily cron schedules on data-interval timetables (OpenCVE DAG logic).
+create_cron_data_intervals = True
 
 # This defines the maximum number of task instances that can run concurrently per scheduler in
 # Airflow, regardless of the worker count. Generally this value, multiplied by the number of
@@ -362,7 +365,7 @@ log_formatter_class = airflow.utils.log.timezone_aware.TimezoneAware
 task_log_prefix_template =
 
 # Formatting for how airflow generates file names/paths for each task run.
-log_filename_template = dag_id={{ ti.dag_id }}/run_id={{ ti.run_id }}/task_id={{ ti.task_id }}/{%% if ti.map_index >= 0 %%}map_index={{ ti.map_index }}/{%% endif %%}attempt={{ try_number }}.log
+log_filename_template = dag_id={{ ti.dag_id }}/run_id={{ ti.run_id }}/task_id={{ ti.task_id }}/{%% if ti.map_index >= 0 %%}map_index={{ ti.map_index }}/{%% endif %%}attempt={{ try_number|default(ti.try_number) }}.log
 
 # Formatting for how airflow generates file names for log
 log_processor_filename_template = {{ filename }}.log
@@ -533,10 +536,6 @@ default_hive_mapred_queue =
 # mapred_job_name_template =
 
 [webserver]
-# The base url of your website as airflow cannot guess what domain or
-# cname you are using. This is used in automated emails that
-# airflow sends to point links to the right web server
-base_url = http://localhost:8080
 
 # Default timezone to display all dates in the UI, can be UTC, system, or
 # any IANA timezone string (e.g. Europe/Amsterdam). If left empty the

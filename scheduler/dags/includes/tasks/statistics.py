@@ -1,8 +1,8 @@
 import logging
 
-from airflow.decorators import task
+from airflow.sdk import task
 from airflow.providers.postgres.hooks.postgres import PostgresHook
-from psycopg2.extras import Json
+from psycopg.types.json import Jsonb
 
 from includes.constants import (
     SQL_CVES_EVOLUTION_STATISTICS,
@@ -23,7 +23,7 @@ def insert_variable(name, value):
         sql=VARIABLE_UPSERT_PROCEDURE,
         parameters={
             "p_name": name,
-            "p_value": Json(value),
+            "p_value": Jsonb(value),
         },
     )
 
