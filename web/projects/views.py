@@ -471,19 +471,15 @@ class ProjectVulnerabilitiesView(
             return self.model.objects.none()
 
         # Base queryset filtered by project vendors
-        base_queryset = (
-            Cve.objects.select_related()
-            .prefetch_related(
-                Prefetch(
-                    "trackers",
-                    queryset=CveTracker.objects.filter(
-                        project=self.project
-                    ).select_related("assignee"),
-                    to_attr="project_trackers",
-                )
+        base_queryset = Cve.objects.prefetch_related(
+            Prefetch(
+                "trackers",
+                queryset=CveTracker.objects.filter(project=self.project).select_related(
+                    "assignee"
+                ),
+                to_attr="project_trackers",
             )
-            .filter(vendors__has_any_keys=vendors)
-        )
+        ).filter(vendors__has_any_keys=vendors)
 
         # Apply advanced search query if provided
         query = self.request.GET.get("query", "").strip()

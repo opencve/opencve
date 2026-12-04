@@ -16,7 +16,7 @@ jobs:
       - name: Setup Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: 3.12
+          python-version: 3.13
           architecture: x64
       - name: Run pre-commit
         uses: pre-commit/action@v3.0.1
@@ -25,10 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.13"]
     services:
       postgres:
-        image: postgres
+        image: postgres:15
         env:
           POSTGRES_USER: opencve
           POSTGRES_PASSWORD: opencve
@@ -74,7 +74,7 @@ jobs:
         python-version: ["3.13"]
     services:
       postgres_web:
-        image: postgres
+        image: postgres:15
         env:
           POSTGRES_USER: opencve
           POSTGRES_PASSWORD: opencve
