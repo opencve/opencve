@@ -86,9 +86,6 @@ dagbag_import_error_tracebacks = True
 # If tracebacks are shown, how many entries from the traceback should be shown
 dagbag_import_error_traceback_depth = 2
 
-# How long before timing out a DagFileProcessor, which processes a dag file
-dag_file_processor_timeout = 50
-
 # The class to use for running task instances in a subprocess.
 # Choices include StandardTaskRunner, CgroupTaskRunner or the full import path to the class
 # when using a custom task runner.
@@ -156,19 +153,18 @@ compress_serialized_dags = False
 # read rate. This config controls when your DAGs are updated in the Webserver
 min_serialized_dag_fetch_interval = 10
 
-# Maximum number of Rendered Task Instance Fields (Template Fields) per task to store
-# in the Database.
-# All the template_fields for each of Task Instance are stored in the Database.
+# Number of recent dag runs for which Rendered Task Instance Fields are retained.
+# Records from older runs are deleted during task execution.
 # Keeping this number small may cause an error when you try to view ``Rendered`` tab in
 # TaskInstance view for older tasks.
-max_num_rendered_ti_fields_per_task = 30
+num_dag_runs_to_retain_rendered_fields = 30
 
 # On each dagrun check against defined SLAs
 check_slas = True
 
 # Path to custom XCom class that will be used to store and resolve operators results
 # Example: xcom_backend = path.to.CustomXCom
-xcom_backend = airflow.models.xcom.BaseXCom
+xcom_backend = airflow.sdk.execution_time.xcom.BaseXCom
 
 # By default Airflow plugins are lazily-loaded (only loaded when required). Set it to ``False``,
 # if you want to load plugins whenever 'airflow' is invoked via cli or loaded from module.
@@ -466,6 +462,44 @@ enable_experimental_api = False
 # ("airflow.api.auth.backend.default" allows all requests for historic reasons)
 auth_backends = airflow.api.auth.backend.session
 
+# Secret key used to run your api server. It should be as random as possible. However, when running
+# more than 1 instances of the api, make sure all of them use the same ``secret_key`` otherwise
+# one of them will error with "CSRF session token is missing".
+# The api key is also used to authorize requests to Celery workers when logs are retrieved.
+# The token generated using the secret key has a short expiry time though - make sure that time on
+# ALL the machines that you run airflow components on is synchronized (for example using ntpd)
+# otherwise you might get "forbidden" errors when the logs are accessed.
+secret_key = fWDpI1pb2FapYueeeNXtlw==
+
+# Expose the configuration file in the web server. Set to ``True`` to expose configuration with
+# sensitive values always masked. The deprecated value ``non-sensitive-only`` is treated the same as
+# ``True`` for backward compatibility. ``False`` hides the configuration completely.
+expose_config = False
+
+# The ip specified when starting the api server
+host = 0.0.0.0
+
+# The port on which to run the api server
+port = 8080
+
+# Number of workers to run on the API server. Should be roughly equal to the number of cpu cores
+# available. If you need to scale the API server, strongly consider deploying multiple API servers
+# instead of increasing the number of workers; See https://github.com/apache/airflow/issues/52270.
+workers = 1
+
+# Number of seconds the API server waits before timing out on a worker
+worker_timeout = 120
+
+# Paths to the SSL certificate and key for the api server. When both are
+# provided SSL will be enabled. This does not change the api server port.
+# The same SSL certificate will also be loaded into the worker to enable
+# it to be trusted when a self-signed certificate is used.
+ssl_cert =
+
+# Paths to the SSL certificate and key for the api server. When both are
+# provided SSL will be enabled. This does not change the api server port.
+ssl_key =
+
 # Used to set the maximum page limit for API requests. If limit passed as param
 # is greater than maximum page limit, it will be ignored and maximum page limit value
 # will be set as the limit
@@ -499,6 +533,21 @@ access_control_allow_methods =
 # Indicates whether the response can be shared with requesting code from the given origins.
 # Separate URLs with space.
 access_control_allow_origins =
+
+# The amount of time (in secs) webserver will wait for initial handshake
+# while fetching logs from other worker machine
+log_fetch_timeout_sec = 5
+
+# By default, the webserver shows paused DAGs. Flip this to hide paused
+# DAGs by default
+hide_paused_dags_by_default = False
+
+# Default setting for wrap toggle on DAG code and TI log views.
+default_wrap = False
+
+# How frequently, in seconds, the DAG data will auto-refresh in graph or grid view
+# when auto-refresh is turned on
+auto_refresh_interval = 3
 
 [lineage]
 # what lineage backend to use
@@ -543,29 +592,12 @@ default_hive_mapred_queue =
 # Example: default_ui_timezone = America/New_York
 default_ui_timezone = UTC
 
-# The ip specified when starting the web server
-web_server_host = 0.0.0.0
-
-# The port on which to run the web server
-web_server_port = 8080
-
-# Paths to the SSL certificate and key for the web server. When both are
-# provided SSL will be enabled. This does not change the web server port.
-web_server_ssl_cert =
-
-# Paths to the SSL certificate and key for the web server. When both are
-# provided SSL will be enabled. This does not change the web server port.
-web_server_ssl_key =
-
 # The type of backend used to store web session data, can be 'database' or 'securecookie'
 # Example: session_backend = securecookie
 session_backend = database
 
 # Number of seconds the webserver waits before killing gunicorn master that doesn't respond
 web_server_master_timeout = 120
-
-# Number of seconds the gunicorn webserver waits before timing out on a worker
-web_server_worker_timeout = 120
 
 # Number of workers to refresh at a time. When set to 0, worker refresh is
 # disabled. When nonzero, airflow periodically refreshes webserver workers by
@@ -578,18 +610,6 @@ worker_refresh_interval = 6000
 # If set to True, Airflow will track files in plugins_folder directory. When it detects changes,
 # then reload the gunicorn.
 reload_on_plugin_change = False
-
-# Secret key used to run your flask app. It should be as random as possible. However, when running
-# more than 1 instances of webserver, make sure all of them use the same ``secret_key`` otherwise
-# one of them will error with "CSRF session token is missing".
-# The webserver key is also used to authorize requests to Celery workers when logs are retrieved.
-# The token generated using the secret key has a short expiry time though - make sure that time on
-# ALL the machines that you run airflow components on is synchronized (for example using ntpd)
-# otherwise you might get "forbidden" errors when the logs are accessed.
-secret_key = fWDpI1pb2FapYueeeNXtlw==
-
-# Number of workers to run the Gunicorn web server
-workers = 4
 
 # The worker class gunicorn should use. Choices include
 # sync (default), eventlet, gevent. Note when using gevent you might also want to set the
@@ -608,14 +628,6 @@ error_logfile = -
 # documentation - https://docs.gunicorn.org/en/stable/settings.html#access-log-format
 access_logformat =
 
-# Expose the configuration file in the web server. Set to "non-sensitive-only" to show all values
-# except those that have security implications. "True" shows all values. "False" hides the
-# configuration completely.
-expose_config = False
-
-# Expose hostname in the web server
-expose_hostname = False
-
 # Expose stacktrace in the web server
 expose_stacktrace = False
 
@@ -626,10 +638,6 @@ dag_default_view = grid
 # ``LR`` (Left->Right), ``TB`` (Top->Bottom), ``RL`` (Right->Left), ``BT`` (Bottom->Top)
 dag_orientation = LR
 
-# The amount of time (in secs) webserver will wait for initial handshake
-# while fetching logs from other worker machine
-log_fetch_timeout_sec = 5
-
 # Time interval (in secs) to wait before next log fetching.
 log_fetch_delay_sec = 2
 
@@ -639,15 +647,8 @@ log_auto_tailing_offset = 30
 # Animation speed for auto tailing log display.
 log_animation_speed = 1000
 
-# By default, the webserver shows paused DAGs. Flip this to hide paused
-# DAGs by default
-hide_paused_dags_by_default = False
-
 # Consistent page size across all listing views in the UI
 page_size = 100
-
-# Define the color of navigation bar
-navbar_color = #fff
 
 # Default dagrun to show in UI
 default_dag_run_display_number = 25
@@ -677,9 +678,6 @@ cookie_secure = False
 # Set samesite policy on session cookie
 cookie_samesite = Lax
 
-# Default setting for wrap toggle on DAG code and TI log views.
-default_wrap = False
-
 # Allow the UI to be rendered in a frame
 x_frame_enabled = True
 
@@ -706,10 +704,6 @@ session_lifetime_minutes = 43200
 
 # Whether the custom page title for the DAGs overview page contains any Markup language
 instance_name_has_markup = False
-
-# How frequently, in seconds, the DAG data will auto-refresh in graph or grid view
-# when auto-refresh is turned on
-auto_refresh_interval = 3
 
 # Boolean for displaying warning for publicly viewable deployment
 warn_deployment_exposure = True
@@ -929,6 +923,13 @@ worker_precheck = False
 # Example: visibility_timeout = 21600
 # visibility_timeout =
 
+[fab]
+# Define the color of navigation bar
+navbar_color = #fff
+
+# Expose hostname in the web server
+expose_hostname = False
+
 [dask]
 
 # This section only applies if you are using the DaskExecutor in
@@ -970,10 +971,6 @@ min_file_process_interval = 30
 # the expected files) which should be deactivated, as well as datasets that are no longer
 # referenced and should be marked as orphaned.
 parsing_cleanup_interval = 60
-
-# How often (in seconds) to scan the DAGs directory for new files. Default to 5 minutes.
-dag_dir_list_interval = 300
-
 # How often should stats be printed to the logs. Setting to 0 will disable printing stats
 print_stats_interval = 30
 
@@ -1099,7 +1096,18 @@ allowed_run_id_pattern = ^[A-Za-z0-9_.~:+-]+$
 
 [triggerer]
 # How many triggers a single Triggerer will run at once, by default.
-default_capacity = 1000
+capacity = 1000
+
+[dag_processor]
+# How often (in seconds) to refresh, or look for new files, in a DAG bundle.
+#
+# When this option and ``dag_bundle_config_list`` are left at their defaults, ``airflow standalone``
+# refreshes the Dags folder every ``bundle_refresh_check_interval`` seconds instead, so new Dag
+# files show up within seconds.
+refresh_interval = 300
+
+# How long before timing out a DagFileProcessor, which processes a dag file
+dag_file_processor_timeout = 50
 
 [kerberos]
 ccache = /tmp/airflow_krb5_ccache
