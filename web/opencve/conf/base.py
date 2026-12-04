@@ -203,6 +203,10 @@ SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = True
 ACCOUNT_ADAPTER = "users.adapters.AccountAdapter"
 SOCIALACCOUNT_ADAPTER = "users.adapters.SocialAccountAdapter"
 
+# Number of reverse proxies in front of Gunicorn that append to X-Forwarded-For.
+# Allauth uses it to find the client IP for rate limiting.
+ALLAUTH_TRUSTED_PROXY_COUNT = env.int("TRUSTED_PROXY_COUNT", default=1)
+
 # Audit Logs
 # serialize_data=True (with serialize_auditlog_fields_only=True) for org-scoped models
 # so DELETE entries store serialized_data and can be included in organization audit log view

@@ -2,6 +2,7 @@ import pytest
 import pyparsing as pp
 from django.db.models import Q
 from django.contrib.auth.models import AnonymousUser
+from django.utils import timezone
 from unittest.mock import Mock
 from datetime import datetime, timedelta, time
 
@@ -511,14 +512,14 @@ def test_date_filter_invalid_date():
 def test_date_filter_relative_dates(value, delta):
     filter = DateFilter("created", "gt", value, None)
     expected_date = datetime.now().date() - delta
-    expected_datetime = datetime.combine(expected_date, time.max)
+    expected_datetime = timezone.make_aware(datetime.combine(expected_date, time.max))
     assert filter.execute() == Q(created_at__gt=expected_datetime)
 
 
 def test_date_filter_absolute_date():
     filter = DateFilter("updated", "lt", "2023-01-01", None)
     expected_date = datetime.strptime("2023-01-01", "%Y-%m-%d").date()
-    expected_datetime = datetime.combine(expected_date, time.min)
+    expected_datetime = timezone.make_aware(datetime.combine(expected_date, time.min))
     assert filter.execute() == Q(updated_at__lt=expected_datetime)
 
 
@@ -552,4 +553,7 @@ def test_date_filter_get_datetime_bound(operator, expected_time):
     if expected_time is None:
         assert result == date_value
     else:
-        assert result == datetime.combine(date_value, expected_time)
+        assert result == timezone.make_aware(
+            datetime.combine(date_value, expected_time)
+        )
+        assert timezone.is_aware(result)
