@@ -1,4 +1,4 @@
-FROM python:3.12-slim-trixie AS base
+FROM python:3.13-slim-trixie AS base
 
 # Source
 FROM base AS source

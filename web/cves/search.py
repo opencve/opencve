@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, time
 
 from django.conf import settings
 from django.db.models import Q
+from django.utils import timezone
 import pyparsing as pp
 
 from cves.constants import PRODUCT_SEPARATOR
@@ -95,7 +96,9 @@ class DateFilter(Filter):
             "lt": time.min,
             "lte": time.max,
         }
-        return datetime.combine(date_value, time_boundaries.get(operator, time.min))
+        return timezone.make_aware(
+            datetime.combine(date_value, time_boundaries.get(operator, time.min))
+        )
 
     def run(self):
         value = self.value.lower()

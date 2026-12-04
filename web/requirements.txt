@@ -1,18 +1,18 @@
-django[argon2,bcrypt]==5.2.11
-django-crispy-forms==2.3
+django[argon2,bcrypt]==6.1.4
+django-crispy-forms==2.7
 django-environ==0.11.2
 django-extensions==3.2.3
-django-debug-toolbar==4.4.6
-django-hijack==3.7.1
-django-allauth[socialaccount,openid, mfa]==65.13.0
-django-prometheus==2.3.1
-django-auditlog==3.0.0
-djangorestframework==3.15.2
-drf-nested-routers==0.94.1
-drf-spectacular==0.28.0
+django-debug-toolbar==8.0.0
+django-hijack==3.7.9
+django-allauth[socialaccount,openid, mfa]==65.23.1
+django-prometheus==2.6.0.dev26
+django-auditlog==3.4.2
+djangorestframework==3.18.3
+drf-nested-routers==0.96.0
+drf-spectacular==0.30.0
 
 arrow==1.2.3
-crispy-bootstrap3==2022.1
+crispy-bootstrap3==2024.1
 nested-lookup==0.2.25
 psycopg2-binary==2.9.10
 gunicorn==23.0.0
