@@ -238,9 +238,11 @@ def _build_cursor_page(
             before=None,
         )
 
-    after = encode_row(items[-1]) if has_extra_after else None
-    before = encode_row(items[0])
+    # When moving back, the page we came from is still after this one, so
+    # the last row must be exposed as the "after" cursor to go forward again.
     has_next = True if moving_back else has_extra_after
+    after = encode_row(items[-1]) if has_next else None
+    before = encode_row(items[0])
     has_previous = has_extra_before
     if not moving_back and not has_extra_before:
         has_previous = False
