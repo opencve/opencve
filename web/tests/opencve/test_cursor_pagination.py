@@ -180,6 +180,36 @@ def test_paginate_cve_queryset_backward(db):
     assert [cve.cve_id for cve in previous.items] == [cve.cve_id for cve in first.items]
 
 
+def test_paginate_cve_queryset_backward_keeps_next_cursor(db):
+    create_cves_for_keyset_pagination(45, id_offset=500)
+
+    queryset = Cve.objects.order_by("-updated_at")
+    first = paginate_cve_queryset(queryset, after=None, before=None, limit=20)
+    second = paginate_cve_queryset(queryset, after=first.after, before=None, limit=20)
+    third = paginate_cve_queryset(queryset, after=second.after, before=None, limit=20)
+    assert len(third.items) == 5
+
+    # Going back from the third page must return the second page with a
+    # usable cursor to move forward again.
+    previous = paginate_cve_queryset(
+        queryset, after=None, before=third.before, limit=20
+    )
+    assert [cve.cve_id for cve in previous.items] == [
+        cve.cve_id for cve in second.items
+    ]
+    assert previous.has_next is True
+    assert previous.has_previous is True
+    assert previous.after == second.after
+    assert previous.before == second.before
+
+    following = paginate_cve_queryset(
+        queryset, after=previous.after, before=None, limit=20
+    )
+    assert [cve.cve_id for cve in following.items] == [
+        cve.cve_id for cve in third.items
+    ]
+
+
 def test_paginate_weakness_queryset(db):
     for index in range(25):
         Weakness.objects.create(
@@ -226,6 +256,42 @@ def test_paginate_weakness_queryset_backward(db):
         queryset, after=None, before=second.before, limit=20
     )
     assert [row.cwe_id for row in previous.items] == [row.cwe_id for row in first.items]
+
+
+def test_paginate_weakness_queryset_backward_keeps_next_cursor(db):
+    for index in range(45):
+        Weakness.objects.create(
+            cwe_id=f"CWE-C-{index:04d}",
+            name=f"Weakness C {index:02d}",
+        )
+
+    queryset = Weakness.objects.all()
+    first = paginate_weakness_queryset(queryset, after=None, before=None, limit=20)
+    second = paginate_weakness_queryset(
+        queryset, after=first.after, before=None, limit=20
+    )
+    third = paginate_weakness_queryset(
+        queryset, after=second.after, before=None, limit=20
+    )
+    assert len(third.items) == 5
+
+    previous = paginate_weakness_queryset(
+        queryset, after=None, before=third.before, limit=20
+    )
+    assert [row.cwe_id for row in previous.items] == [
+        row.cwe_id for row in second.items
+    ]
+    assert previous.has_next is True
+    assert previous.has_previous is True
+    assert previous.after == second.after
+    assert previous.before == second.before
+
+    following = paginate_weakness_queryset(
+        queryset, after=previous.after, before=None, limit=20
+    )
+    assert [row.cwe_id for row in following.items] == [
+        row.cwe_id for row in third.items
+    ]
 
 
 def test_cached_queryset_count_uses_cache(db, create_cve, django_assert_num_queries):
@@ -276,6 +342,28 @@ def test_cve_list_page_view_pages_do_not_overlap(db, client):
     assert first_ids
     assert second_ids
     assert first_ids.isdisjoint(second_ids)
+
+
+def test_cve_list_page_view_previous_page_has_next_cursor(db, client):
+    create_cves_for_keyset_pagination(45, id_offset=600)
+
+    first = client.get(reverse("cves_page"), {"page": 1}).json()
+    second = client.get(
+        reverse("cves_page"), {"page": 2, "after": first["after"]}
+    ).json()
+    third = client.get(
+        reverse("cves_page"), {"page": 3, "after": second["after"]}
+    ).json()
+    assert third["has_next"] is False
+
+    previous = client.get(
+        reverse("cves_page"), {"page": 2, "before": third["before"]}
+    ).json()
+    assert previous["has_next"] is True
+    assert previous["after"] == second["after"]
+    assert _cve_ids_in_list_html(previous["html"]) == _cve_ids_in_list_html(
+        second["html"]
+    )
 
 
 def test_cve_list_view_ignores_page_query_param(db, client):
