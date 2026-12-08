@@ -11,6 +11,17 @@ from includes.utils import get_smtp_conf, get_smtp_message
 
 logger = logging.getLogger(__name__)
 
+# Keys copied into the log
+LOGGED_SMTP_CONF_KEYS = (
+    "hostname",
+    "port",
+    "use_tls",
+    "validate_certs",
+    "timeout",
+    "username",
+    "start_tls",
+)
+
 
 async def send_email(smtp_conf, email):
     logger.info("Sending test email to %s", email)
@@ -34,7 +45,10 @@ def run(params: dict, **context):
     smtp_conf = get_smtp_conf()
 
     logger.info("Sending an email to %s", email_to)
-    logger.info("Current configuration: %s", smtp_conf)
+    logger.info(
+        "Current configuration: %s",
+        {key: smtp_conf[key] for key in LOGGED_SMTP_CONF_KEYS if key in smtp_conf},
+    )
 
     asyncio.run(send_email(smtp_conf, email_to))
 
