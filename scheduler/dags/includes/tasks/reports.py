@@ -226,7 +226,9 @@ def summarize_reports(**context):
     """
     llm_api_key, llm_api_url, llm_model = _get_llm_config()
 
-    last_day = str(context["data_interval_start"].date())
+    # data_interval_end is the run time with both cron timetables, unlike
+    # data_interval_start which equals it with Airflow 3 trigger timetables.
+    last_day = str(context["data_interval_end"].subtract(days=1).date())
     logger.info("Retrieving daily reports for day %s", last_day)
 
     hook = PostgresHook(postgres_conn_id="opencve_postgres")
