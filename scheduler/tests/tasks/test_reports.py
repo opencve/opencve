@@ -300,7 +300,8 @@ def test_summarize_reports_missing_api_url():
 def test_summarize_reports_no_reports():
     """Test summarize_reports with no reports to process"""
     mock_context = {
-        "data_interval_start": pendulum.datetime(2025, 1, 1, 2, 0, tz="UTC")
+        "data_interval_start": pendulum.datetime(2025, 1, 1, 2, 0, tz="UTC"),
+        "data_interval_end": pendulum.datetime(2025, 1, 1, 2, 0, tz="UTC"),
     }
 
     def mock_get(section, key, **kwargs):
@@ -327,7 +328,9 @@ def test_summarize_reports_success(tests_path, tmp_path_factory):
     repo = TestRepo("llm", tests_path, tmp_path_factory)
     repo.commit(["2025/CVE-2025-1000.json"], hour=1, minute=0)
 
-    context = {"data_interval_start": pendulum.datetime(2024, 1, 1, 2, 0, tz="UTC")}
+    # Airflow 3 trigger timetable: start == end == run time
+    run_at = pendulum.datetime(2024, 1, 2, 2, 0, tz="UTC")
+    context = {"data_interval_start": run_at, "data_interval_end": run_at}
 
     def mock_get(section, key, **kwargs):
         values = {
@@ -366,6 +369,10 @@ def test_summarize_reports_success(tests_path, tmp_path_factory):
 
         summarize_reports.function(**context)
 
+        # The reports of the previous day are summarized
+        query_params = mock_hook_instance.get_records.call_args[1]["parameters"]
+        assert query_params == {"day": "2024-01-01"}
+
         # Check LLM call
         mock_call_llm.assert_called_once()
         api_key, api_url, model, messages, logger = mock_call_llm.call_args[0]
@@ -386,7 +393,8 @@ def test_summarize_reports_none_response(tests_path, tmp_path_factory):
     repo = TestRepo("llm", tests_path, tmp_path_factory)
     repo.commit(["2025/CVE-2025-1000.json"], hour=1, minute=0)
 
-    context = {"data_interval_start": pendulum.datetime(2024, 1, 1, 2, 0, tz="UTC")}
+    run_at = pendulum.datetime(2024, 1, 2, 2, 0, tz="UTC")
+    context = {"data_interval_start": run_at, "data_interval_end": run_at}
 
     def mock_get(section, key, **kwargs):
         values = {
