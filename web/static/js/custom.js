@@ -3582,6 +3582,7 @@ function getContrastedColor(str){
 
     function setNotificationFieldsEnabled(enabled) {
       $('#id_notification_email, #id_cvss_version, #id_cvss_min').prop('disabled', !enabled);
+      $('#id_cvss_min').prop('required', enabled);
       $('#onboarding-notification-fields').toggleClass('onboarding-notification-fields-disabled', !enabled);
     }
     $('#id_enable_email_notification').on('change', function() {
@@ -3892,19 +3893,25 @@ $(document).ready(function() {
       var $errors = $('#automation-config-errors');
       if (!$errors.length) return;
       $errors.hide().empty();
+      var missing = [];
       if (typeof automationTriggerType !== 'undefined' && automationTriggerType === 'alert') {
-        var missing = [];
         if ($('#triggers-container .trigger-item').length === 0) {
           missing.push('You must add at least one event.');
         }
         if ($('#actions-container .action-item').length === 0) {
           missing.push('You must add at least one action.');
         }
-        if (missing.length) {
-          e.preventDefault();
-          $errors.html(missing.join('<br>')).show();
-          $('html, body').animate({ scrollTop: $errors.offset().top - 80 }, 200);
+      }
+      $('.condition-item input.condition-value[type="number"]').each(function() {
+        if (!Number.isFinite(parseFloat($(this).val()))) {
+          missing.push('Each numeric condition must have a valid score.');
+          return false;
         }
+      });
+      if (missing.length) {
+        e.preventDefault();
+        $errors.html(missing.join('<br>')).show();
+        $('html, body').animate({ scrollTop: $errors.offset().top - 80 }, 200);
       }
     });
     $(document).on('change', '.condition-value, .condition-version', function() { updateConfigurationJSON(); });
@@ -4020,6 +4027,10 @@ $(document).ready(function() {
         $(this).prop('disabled', (type === 'assign_user' || type === 'change_status') && used.indexOf(type) !== -1);
       });
     }
+    function parseNumericConditionValue(raw) {
+      var parsed = parseFloat(raw);
+      return Number.isFinite(parsed) ? parsed : undefined;
+    }
     function updateConfigurationJSON() {
       var conditionChildren = [], actions = [];
       $('#conditions-section .condition-group').each(function() {
@@ -4028,11 +4039,11 @@ $(document).ready(function() {
           var type = $(this).data('type'), conditionDef = conditionTypes[type];
           var valueInput = $(this).find('.condition-value'), versionInput = $(this).find('.condition-version'), value;
           if (conditionDef && conditionDef.input === 'cvss_composite') {
-            var version = versionInput.val(), val = valueInput.attr('type') === 'number' ? parseFloat(valueInput.val()) : valueInput.val();
-            if (version && val !== null && val !== undefined && val !== '') value = { version: version, value: val };
+            var version = versionInput.val(), val = parseNumericConditionValue(valueInput.val());
+            if (version && val !== undefined) value = { version: version, value: val };
           } else if (conditionDef && type === 'cve_status') { var sv = valueInput.val(); if (sv) value = sv; }
           else if (valueInput.attr('type') === 'hidden') value = valueInput.val() === 'true';
-          else if (valueInput.attr('type') === 'number') value = parseFloat(valueInput.val());
+          else if (valueInput.attr('type') === 'number') value = parseNumericConditionValue(valueInput.val());
           else value = valueInput.val();
           if (value !== null && value !== undefined && value !== '') groupConditions.push({ type: type, value: value });
         });

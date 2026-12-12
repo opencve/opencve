@@ -261,6 +261,47 @@ def test_create_invalid_conditions_returns_400(
 
 
 @pytest.mark.django_db
+def test_create_null_cvss_threshold_returns_400(
+    client, api_context, write_token, create_project
+):
+    """Create automation with a null cvss_gte score returns 400."""
+    _user, organization, _create_token = api_context
+    create_project(name="prod", organization=organization)
+
+    response = client.post(
+        automation_list_url(),
+        data=json.dumps(
+            {
+                "name": "my-alert",
+                "trigger_type": Automation.TRIGGER_ALERT,
+                "configuration": {
+                    **MINIMAL_ALERT_CONFIGURATION,
+                    "conditions": {
+                        "operator": "OR",
+                        "children": [
+                            {
+                                "operator": "AND",
+                                "children": [
+                                    {
+                                        "type": "cvss_gte",
+                                        "value": {"version": "v3.1", "value": None},
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                },
+            }
+        ),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert response.status_code == 400
+    assert "numeric score" in str(response.json()["error"]["details"])
+
+
+@pytest.mark.django_db
 def test_execution_list_and_retrieve_include_results(
     client,
     api_context,

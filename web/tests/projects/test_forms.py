@@ -1286,6 +1286,42 @@ def test_automation_form_alert_requires_trigger(create_organization, create_proj
     assert "configuration_json" in form.errors
 
 
+def test_automation_form_rejects_null_cvss_threshold(
+    create_organization, create_project
+):
+    """Reject configuration_json with a null cvss_gte score."""
+    org = create_organization(name="my-orga")
+    project = create_project(name="my-project", organization=org)
+
+    config = {
+        **MINIMAL_ALERT_CONFIGURATION,
+        "conditions": {
+            "operator": "OR",
+            "children": [
+                {
+                    "operator": "AND",
+                    "children": [
+                        {
+                            "type": "cvss_gte",
+                            "value": {"version": "v3.1", "value": None},
+                        }
+                    ],
+                }
+            ],
+        },
+    }
+    form = AutomationForm(
+        data={
+            "name": "null-cvss",
+            "trigger_type": Automation.TRIGGER_ALERT,
+            "configuration_json": json.dumps(config),
+        },
+        project=project,
+    )
+    assert "configuration_json" in form.errors
+    assert "numeric score" in str(form.errors["configuration_json"])
+
+
 def test_automation_form_alert_requires_action(create_organization, create_project):
     """Reject alert automations without at least one action."""
     org = create_organization(name="my-orga")

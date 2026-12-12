@@ -264,3 +264,18 @@ def test_clean_email_not_required_when_notifications_disabled(db):
         }
     )
     assert form.is_valid(), form.errors
+
+
+def test_clean_defaults_cvss_when_notifications_enabled_without_score(db):
+    """Missing CVSS fields default to v3.1 / 0 when notifications are enabled."""
+    form = OnboardingForm(
+        data={
+            "organization": "myorga",
+            "project": "myproject",
+            "enable_email_notification": "1",
+            "notification_email": "alerts@example.com",
+        }
+    )
+    assert form.is_valid(), form.errors
+    assert form.cleaned_data["cvss_min"] == 0
+    assert form.cleaned_data["cvss_version"] == "v3.1"
