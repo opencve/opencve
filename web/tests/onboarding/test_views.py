@@ -572,3 +572,33 @@ def test_onboarding_automation_linked_to_correct_project(auth_client, create_use
     assert automation.project == project
     assert notification.project == project
     assert automation.project == notification.project
+
+
+@freeze_time("2024-01-01")
+@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+def test_onboarding_automation_defaults_missing_cvss_min_to_zero(
+    auth_client, create_user
+):
+    """Onboarding without cvss_min stores a numeric threshold of 0, not null."""
+    user = create_user(username="john", email="john@doe.com")
+    client = auth_client(user)
+
+    client.post(
+        reverse("onboarding"),
+        data={
+            "organization": "myorga",
+            "project": "myproject",
+            "selected_subscriptions": "[]",
+            "enable_email_notification": "1",
+            "notification_email": "alerts@example.com",
+            "cvss_version": "v3.1",
+        },
+        follow=True,
+    )
+
+    automation = Automation.objects.first()
+    condition = automation.configuration["conditions"]["children"][0]["children"][0]
+    assert condition == {
+        "type": "cvss_gte",
+        "value": {"version": "v3.1", "value": 0},
+    }

@@ -134,7 +134,7 @@ class CvssGteCondition(ConditionEvaluator):
     def evaluate(self, value, change_details, cve_trackers):
         if isinstance(value, dict):
             version = value.get("version", "v3.1")
-            threshold = float(value.get("value", 0))
+            threshold = float(value.get("value") or 0)
         else:
             version = "v3.1"
             threshold = float(value or 0)

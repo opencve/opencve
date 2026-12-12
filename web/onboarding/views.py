@@ -174,7 +174,7 @@ class OnboardingFormView(
                             "type": "cvss_gte",
                             "value": {
                                 "version": data.get("cvss_version") or "v3.1",
-                                "value": data.get("cvss_min", 0),
+                                "value": data.get("cvss_min") or 0,
                             },
                         }
                     ]

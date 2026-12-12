@@ -74,6 +74,40 @@ def test_validate_conditions_tree_invalid_node():
         validate_conditions_tree({})
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"version": "v3.1", "value": None},
+        {"version": "v3.1"},
+        None,
+        "",
+        {"version": "v3.1", "value": "high"},
+    ],
+)
+def test_validate_conditions_tree_rejects_non_numeric_cvss(value):
+    """Reject cvss_gte leaves whose score is missing or not numeric."""
+    with pytest.raises(
+        ValidationError, match="cvss_gte condition requires a numeric score"
+    ):
+        validate_conditions_tree({"type": "cvss_gte", "value": value})
+
+
+def test_validate_conditions_tree_accepts_numeric_cvss():
+    """Accept cvss_gte leaves with a numeric score, including zero."""
+    validate_conditions_tree(
+        {"type": "cvss_gte", "value": {"version": "v3.1", "value": 0}}
+    )
+    validate_conditions_tree({"type": "cvss_gte", "value": 7.5})
+
+
+def test_validate_conditions_tree_rejects_non_numeric_epss():
+    """Reject epss_gte leaves whose score is missing or not numeric."""
+    with pytest.raises(
+        ValidationError, match="epss_gte condition requires a numeric score"
+    ):
+        validate_conditions_tree({"type": "epss_gte", "value": None})
+
+
 def test_validate_automation_configuration_missing_conditions():
     """Reject configuration missing required conditions and actions keys."""
     with pytest.raises(ValidationError, match="Configuration must contain"):

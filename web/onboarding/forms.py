@@ -136,4 +136,8 @@ class OnboardingForm(forms.Form):
                         "Email is required when enabling notifications."
                     ),
                 )
+            if data.get("cvss_min") is None:
+                data["cvss_min"] = 0
+            if not data.get("cvss_version"):
+                data["cvss_version"] = "v3.1"
         return data

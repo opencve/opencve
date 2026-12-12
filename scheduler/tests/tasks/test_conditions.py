@@ -147,6 +147,13 @@ def test_cvss_gte_condition_no_score():
     assert evaluate_condition_node(node, change, {}) is False
 
 
+def test_cvss_gte_condition_null_threshold_in_dict():
+    """CVSS GTE treats a null stored threshold as zero instead of raising."""
+    change = {"cve_metrics": {"cvssV3_1": {"data": {"score": 7.0}}}}
+    node = {"type": "cvss_gte", "value": {"version": "v3.1", "value": None}}
+    assert evaluate_condition_node(node, change, {}) is True
+
+
 def test_epss_gte_condition_above():
     """EPSS GTE passes when score is above threshold."""
     change = {"cve_metrics": {"epss": {"data": {"score": 0.8}}}}

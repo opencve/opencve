@@ -4,7 +4,10 @@ from datetime import datetime
 from django.core.exceptions import ValidationError
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from cves.constants import CVSS_VERSIONS
 from projects.models import Automation, get_default_automation_config
+
+_CVSS_VERSION_VALUES = frozenset(version for version, _label in CVSS_VERSIONS)
 
 RESERVED_AUTOMATION_NAMES = frozenset({"add"})
 AUTOMATION_NAME_RESERVED_MESSAGE = "This name is reserved."
@@ -69,6 +72,43 @@ def validate_automation_name(name, *, project=None, exclude_automation=None):
         raise ValidationError(AUTOMATION_NAME_TAKEN_MESSAGE)
 
 
+def _is_real_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _condition_threshold(value):
+    if isinstance(value, dict):
+        return value.get("value")
+    return value
+
+
+def _validate_condition_leaf(node):
+    if "value" not in node:
+        raise ValidationError("Condition leaf must have 'value'.")
+
+    condition_type = node.get("type")
+    value = node["value"]
+
+    if condition_type == "cvss_gte":
+        threshold = _condition_threshold(value)
+        if not _is_real_number(threshold):
+            raise ValidationError("cvss_gte condition requires a numeric score.")
+        if not 0 <= float(threshold) <= 10:
+            raise ValidationError("cvss_gte score must be between 0 and 10.")
+        if isinstance(value, dict):
+            version = value.get("version")
+            if version is not None and version not in _CVSS_VERSION_VALUES:
+                raise ValidationError("cvss_gte version is invalid.")
+        return
+
+    if condition_type == "epss_gte":
+        threshold = _condition_threshold(value)
+        if not _is_real_number(threshold):
+            raise ValidationError("epss_gte condition requires a numeric score.")
+        if not 0 <= float(threshold) <= 1:
+            raise ValidationError("epss_gte score must be between 0 and 1.")
+
+
 def validate_conditions_tree(node):
     """Validate the conditions tree"""
     if not isinstance(node, dict):
@@ -86,8 +126,7 @@ def validate_conditions_tree(node):
             validate_conditions_tree(child)
 
     elif "type" in node:
-        if "value" not in node:
-            raise ValidationError("Condition leaf must have 'value'.")
+        _validate_condition_leaf(node)
 
     else:
         raise ValidationError(
