@@ -1232,11 +1232,409 @@ function getContrastedColor(str){
 
     var dashboardSaveTimeout;
     grid.on('change', function () {
+      resizeCveCharts();
       clearTimeout(dashboardSaveTimeout);
       dashboardSaveTimeout = setTimeout(function () {
         saveDashboardToServer();
       }, 600);
     });
+    grid.on('resize', resizeCveCharts);
+    grid.on('resizestop', resizeCveCharts);
+
+    var CVE_CHART_INTERVAL_HINTS = {
+      "7d": "Grouped by day",
+      "15d": "Grouped by day",
+      "30d": "Grouped by week",
+      "90d": "Grouped by week",
+      "365d": "Grouped by month"
+    };
+    var CVE_CHART_RANKED_GROUPS = ["vendor", "product", "cwe"];
+
+    // Light purple fill under a single trend series, sized to the chart area.
+    function cveAreaGradient(context) {
+      var chart = context.chart;
+      var area = chart.chartArea;
+      if (!area) {
+        return "rgba(110, 86, 232, 0.16)";
+      }
+      var gradient = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+      gradient.addColorStop(0, "rgba(110, 86, 232, 0.28)");
+      gradient.addColorStop(1, "rgba(110, 86, 232, 0.08)");
+      return gradient;
+    }
+
+    // Width needed by the right-hand donut legend (swatch, label and count).
+    function cveDonutLegendWidth(chart) {
+      var labels = chart.data.labels || [];
+      var values = (chart.data.datasets[0] && chart.data.datasets[0].data) || [];
+      var ctx = chart.ctx;
+      ctx.save();
+      var maxLabel = 0;
+      var maxValue = 0;
+      labels.forEach(function (label, index) {
+        ctx.font = "12px sans-serif";
+        maxLabel = Math.max(maxLabel, ctx.measureText(String(label)).width);
+        ctx.font = "600 12px sans-serif";
+        maxValue = Math.max(maxValue, ctx.measureText(String(values[index])).width);
+      });
+      ctx.restore();
+      return Math.ceil(12 + 10 + 8 + maxLabel + 14 + maxValue + 8);
+    }
+
+    // Shorten a legend label with an ellipsis so it fits in maxWidth pixels.
+    function cveFitText(ctx, text, maxWidth) {
+      if (maxWidth <= 0) {
+        return "";
+      }
+      if (ctx.measureText(text).width <= maxWidth) {
+        return text;
+      }
+      var fitted = text;
+      while (fitted.length > 1 && ctx.measureText(fitted + "…").width > maxWidth) {
+        fitted = fitted.slice(0, -1);
+      }
+      return fitted + "…";
+    }
+
+    // Resize every CVE chart to its widget, after a grid move or resize.
+    function resizeCveCharts() {
+      if (typeof Chart === "undefined") {
+        return;
+      }
+      $(gridStackElement).find("[data-cve-chart] canvas").each(function () {
+        var chart = Chart.getChart(this);
+        if (chart) {
+          chart.resize();
+        }
+      });
+    }
+
+    // Build the Chart.js charts of a widget from its JSON payload. jQuery .html()
+    // does not run inline scripts, so this runs after each widget injection.
+    function initCveCharts(root) {
+      if (typeof Chart === "undefined") {
+        return;
+      }
+      $(root).find("[data-cve-chart]").each(function () {
+        var $box = $(this);
+        var raw = $box.find("textarea.cve-chart-payload").val();
+        var canvas = $box.find("canvas")[0];
+        if (!raw || !canvas) {
+          return;
+        }
+        var payload;
+        try {
+          payload = JSON.parse(raw);
+        } catch (error) {
+          return;
+        }
+        var existing = Chart.getChart(canvas);
+        if (existing) {
+          existing.destroy();
+        }
+        var chartType = payload.chart === "donut" ? "doughnut" : (payload.chart === "line" || payload.chart === "area" ? "line" : "bar");
+        var isDonut = payload.chart === "donut";
+        var datasets = (payload.datasets || []).map(function (dataset) {
+          var color = dataset.color || "#6E56E8";
+          var sliceColors = dataset.colors && dataset.colors.length ? dataset.colors : null;
+          var multiColor = sliceColors && sliceColors.some(function (item) {
+            return item !== sliceColors[0];
+          });
+          var backgroundColor = sliceColors || color;
+          if (dataset.fill && !sliceColors) {
+            backgroundColor = cveAreaGradient;
+          }
+          return {
+            label: dataset.label,
+            data: dataset.data,
+            borderColor: isDonut ? "#fff" : (multiColor ? sliceColors : color),
+            backgroundColor: backgroundColor,
+            fill: !!dataset.fill,
+            borderWidth: isDonut ? 2 : (chartType === "line" ? 2 : 1),
+            borderDash: dataset.dashed ? [5, 5] : [],
+            tension: 0.35,
+            pointRadius: dataset.dashed ? 0 : (chartType === "line" ? 4 : 0),
+            pointHoverRadius: chartType === "line" && !dataset.dashed ? 5 : 0,
+            pointBackgroundColor: color,
+            pointBorderColor: color,
+            pointBorderWidth: 0
+          };
+        });
+        var isHorizontal = payload.chart === "horizontal_bar";
+        var isBar = chartType === "bar";
+        var options = {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              display: !isDonut && !isBar && datasets.length > 1,
+              position: "bottom"
+            },
+            cveCenter: {
+              total: payload.center_total
+            }
+          }
+        };
+        if (isBar) {
+          options.layout = {
+            padding: isHorizontal ? { top: 4, right: 28, bottom: 0, left: 0 } : { top: 18, right: 8, bottom: 0, left: 0 }
+          };
+        }
+        if (payload.chart !== "donut") {
+          options.scales = {
+            x: { beginAtZero: true, ticks: { precision: 0 } },
+            y: { beginAtZero: true, ticks: { precision: 0 } }
+          };
+        }
+        if (isHorizontal) {
+          options.indexAxis = "y";
+        }
+        new Chart(canvas, {
+          type: chartType,
+          data: { labels: payload.labels || [], datasets: datasets },
+          options: options,
+          plugins: [{
+            id: "cveDonutLegend",
+            beforeLayout: function (chart) {
+              if (chart.config.type !== "doughnut") {
+                return;
+              }
+              var cap = Math.max(110, Math.floor((chart.width || 280) * 0.58));
+              chart.options.layout.padding = {
+                top: 4,
+                right: Math.min(cveDonutLegendWidth(chart), cap),
+                bottom: 4,
+                left: 4
+              };
+            },
+            afterDraw: function (chart) {
+              if (chart.config.type !== "doughnut") {
+                return;
+              }
+              var labels = chart.data.labels || [];
+              var dataset = chart.data.datasets[0];
+              if (!dataset || !labels.length) {
+                return;
+              }
+              var values = dataset.data || [];
+              var colors = dataset.backgroundColor;
+              var ctx = chart.ctx;
+              var area = chart.chartArea;
+              var lineHeight = 22;
+              var block = labels.length * lineHeight;
+              var areaHeight = Math.max(0, area.bottom - area.top);
+              if (block > areaHeight && labels.length) {
+                lineHeight = Math.max(14, areaHeight / labels.length);
+                block = labels.length * lineHeight;
+              }
+              var y0 = area.top + Math.max(0, (areaHeight - block) / 2);
+              var swatchX = area.right + 12;
+              var right = chart.width - 6;
+              ctx.save();
+              labels.forEach(function (label, index) {
+                var cy = y0 + index * lineHeight + lineHeight / 2;
+                var color = Array.isArray(colors) ? colors[index] : colors;
+                ctx.fillStyle = color || "#382ca3";
+                ctx.beginPath();
+                if (ctx.roundRect) {
+                  ctx.roundRect(swatchX, cy - 5, 10, 10, 2);
+                } else {
+                  ctx.rect(swatchX, cy - 5, 10, 10);
+                }
+                ctx.fill();
+                var valueText = String(values[index] == null ? 0 : values[index]);
+                ctx.font = "600 12px sans-serif";
+                ctx.fillStyle = "#1f2430";
+                ctx.textAlign = "right";
+                ctx.textBaseline = "middle";
+                ctx.fillText(valueText, right, cy);
+                var valueWidth = ctx.measureText(valueText).width;
+                ctx.font = "12px sans-serif";
+                ctx.fillStyle = "#3d4454";
+                ctx.textAlign = "left";
+                var labelX = swatchX + 16;
+                var labelMax = right - valueWidth - 12 - labelX;
+                ctx.fillText(cveFitText(ctx, String(label), labelMax), labelX, cy);
+              });
+              ctx.restore();
+            }
+          }, {
+            id: "cveBarValues",
+            beforeLayout: function (chart) {
+              if (chart.config.type !== "bar" || chart.options.indexAxis !== "y") {
+                return;
+              }
+              var values = (chart.data.datasets[0] && chart.data.datasets[0].data) || [];
+              var ctx = chart.ctx;
+              ctx.save();
+              ctx.font = "600 12px sans-serif";
+              var width = 16;
+              values.forEach(function (value) {
+                width = Math.max(width, ctx.measureText(String(value == null ? 0 : value)).width + 14);
+              });
+              ctx.restore();
+              chart.options.layout.padding = { top: 4, right: Math.ceil(width), bottom: 0, left: 0 };
+            },
+            afterDatasetsDraw: function (chart) {
+              if (chart.config.type !== "bar") {
+                return;
+              }
+              var dataset = chart.data.datasets[0];
+              var meta = chart.getDatasetMeta(0);
+              if (!dataset || !meta || meta.hidden) {
+                return;
+              }
+              var horizontal = chart.options.indexAxis === "y";
+              var ctx = chart.ctx;
+              ctx.save();
+              ctx.fillStyle = "#1f2430";
+              ctx.font = "600 12px sans-serif";
+              meta.data.forEach(function (bar, index) {
+                if (!bar || meta.data[index].hidden) {
+                  return;
+                }
+                var text = String(dataset.data[index] == null ? 0 : dataset.data[index]);
+                if (horizontal) {
+                  ctx.textAlign = "left";
+                  ctx.textBaseline = "middle";
+                  ctx.fillText(text, bar.x + 6, bar.y);
+                } else {
+                  ctx.textAlign = "center";
+                  ctx.textBaseline = "bottom";
+                  ctx.fillText(text, bar.x, bar.y - 4);
+                }
+              });
+              ctx.restore();
+            }
+          }, {
+            id: "cveCenter",
+            afterDraw: function (chart) {
+              var total = chart.options.plugins.cveCenter && chart.options.plugins.cveCenter.total;
+              if (total === null || total === undefined || chart.config.type !== "doughnut") {
+                return;
+              }
+              var ctx = chart.ctx;
+              var area = chart.chartArea;
+              var x = (area.left + area.right) / 2;
+              var y = (area.top + area.bottom) / 2;
+              ctx.save();
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillStyle = "#333";
+              ctx.font = "600 22px sans-serif";
+              ctx.fillText(String(total), x, y - 8);
+              ctx.font = "12px sans-serif";
+              ctx.fillStyle = "#777";
+              ctx.fillText("CVEs", x, y + 12);
+              ctx.restore();
+            }
+          }]
+        });
+      });
+      requestAnimationFrame(resizeCveCharts);
+    }
+
+    // Show the view or project select that matches the source type of a row.
+    function cveChartSyncRow($row) {
+      var type = $row.find("[name=series_type], [name=source_type]").first().val();
+      $row.find(".cve-chart-series-view").toggle(type === "view");
+      $row.find(".cve-chart-series-project").toggle(type === "project");
+    }
+
+    // Wire the trend and breakdown config forms: dependent fields, series rows,
+    // compare checkbox, interval hint and limit visibility.
+    function initCveChartConfig(root) {
+      var $form = $(root).find("form.cve-chart-config");
+      if (!$form.length) {
+        return;
+      }
+
+      function syncAllRows() {
+        if ($form.data("chart-config") === "breakdown") {
+          var sourceType = $form.find("[name=source_type]").val();
+          $form.find(".cve-chart-series-view").toggle(sourceType === "view");
+          $form.find(".cve-chart-series-project").toggle(sourceType === "project");
+        } else {
+          $form.find(".cve-chart-series-row").each(function () {
+            cveChartSyncRow($(this));
+          });
+        }
+        var count = $form.find(".cve-chart-series-row").length;
+        $form.find(".cve-chart-remove-series").toggle(count > 1);
+        var $add = $form.find(".cve-chart-add-series");
+        $add.prop("disabled", count >= 4);
+        var $compare = $form.find(".cve-chart-compare");
+        if ($form.data("chart-config") === "trend") {
+          if (count === 1) {
+            $compare.show();
+          } else {
+            $compare.hide();
+            $compare.find("input").prop("checked", false);
+          }
+        }
+      }
+
+      function syncInterval() {
+        var period = $form.find("[name=period]").val();
+        $form.find(".cve-chart-interval-hint").text(CVE_CHART_INTERVAL_HINTS[period] || "");
+      }
+
+      function syncLimit() {
+        var group = $form.find("[name=group_by]").val();
+        var ranked = CVE_CHART_RANKED_GROUPS.indexOf(group) !== -1;
+        $form.find(".cve-chart-limit-field").toggle(ranked);
+      }
+
+      $form.on("focus", "[name=series_type]", function () {
+        $(this).data("prev", $(this).val());
+      });
+      $form.on("change", "[name=series_type], [name=source_type]", function () {
+        var $select = $(this);
+        if ($select.attr("name") === "series_type" && $select.val() === "organization") {
+          var $row = $select.closest(".cve-chart-series-row");
+          var duplicates = $form.find(".cve-chart-series-row").not($row).find("[name=series_type]").filter(function () {
+            return $(this).val() === "organization";
+          });
+          if (duplicates.length) {
+            $select.val($select.data("prev") || "view");
+          }
+        }
+        syncAllRows();
+      });
+      $form.on("change", "[name=period]", syncInterval);
+      $form.on("change", "[name=group_by]", function () {
+        var group = $(this).val();
+        var ranked = CVE_CHART_RANKED_GROUPS.indexOf(group) !== -1;
+        $form.find("[name=chart]").val(ranked ? "horizontal_bar" : "donut");
+        syncLimit();
+      });
+      $form.on("click", ".cve-chart-add-series", function () {
+        if ($form.find(".cve-chart-series-row").length >= 4) {
+          return;
+        }
+        var $prototype = $(root).find(".cve-chart-series-prototype .cve-chart-series-row").first().clone();
+        $prototype.find("select").each(function () {
+          if ($(this).attr("name") === "series_type") {
+            $(this).val("view");
+          } else {
+            $(this).val("");
+          }
+        });
+        $form.find(".cve-chart-series-list").append($prototype);
+        syncAllRows();
+      });
+      $form.on("click", ".cve-chart-remove-series", function () {
+        if ($form.find(".cve-chart-series-row").length <= 1) {
+          return;
+        }
+        $(this).closest(".cve-chart-series-row").remove();
+        syncAllRows();
+      });
+
+      syncAllRows();
+      syncInterval();
+      syncLimit();
+    }
 
     function loadWidgetData(element) {
       var widgetElement = $(element);
@@ -1249,6 +1647,7 @@ function getContrastedColor(str){
       $.get(url, function(data) {
           if (data.html) {
               widgetElement.find(".widget-content").html(data.html);
+              initCveCharts(widgetElement);
           } else {
               widgetElement.find(".widget-content").html("<p>An error occurred while loading the widget.</p>");
           }
@@ -1495,10 +1894,12 @@ function getContrastedColor(str){
                 </div>
             </div>
         `);
+        initCveChartConfig(widgetElement);
 
         // Cancel button
         widgetElement.find(".cancel-config").on("click", function () {
           widgetElement.find(".box-body").html(originalContent);
+          initCveCharts(widgetElement);
         });
 
         // Confirm button
@@ -1526,6 +1927,7 @@ function getContrastedColor(str){
           $.post(RENDER_WIDGET_DATA_URL.replace("$WIDGET_TYPE$", widgetType), {id: widgetId, config: JSON.stringify(config)}, function (renderData) {
             widgetElement.find(".box-body").html(renderData.html);
             widgetElement.attr("data-config", JSON.stringify(renderData.config));
+            initCveCharts(widgetElement);
             saveDashboardToServer();
           });
 

@@ -1,0 +1,20 @@
+<div class="cve-chart-series-row form-inline" style="margin-bottom: 8px;">
+    <select class="form-control cve-chart-series-type" name="series_type">
+        <option value="view" {% if row.type == "view" %}selected{% endif %}>Saved view</option>
+        <option value="project" {% if row.type == "project" %}selected{% endif %}>Project</option>
+        <option value="organization" {% if row.type == "organization" %}selected{% endif %}>Organization subscriptions</option>
+    </select>
+    <select class="form-control cve-chart-series-view" name="series_view_id">
+        <option value=""></option>
+        {% for view in views %}
+        <option value="{{ view.id }}" {% if row.view_id == view.id|stringformat:"s" %}selected{% endif %}>{{ view.name }}</option>
+        {% endfor %}
+    </select>
+    <select class="form-control cve-chart-series-project" name="series_project_id">
+        <option value=""></option>
+        {% for project in projects %}
+        <option value="{{ project.id }}" {% if row.project_id == project.id|stringformat:"s" %}selected{% endif %}>{{ project.name }}</option>
+        {% endfor %}
+    </select>
+    <button type="button" class="btn btn-default btn-sm cve-chart-remove-series">Remove</button>
+</div>

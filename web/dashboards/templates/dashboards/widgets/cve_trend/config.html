@@ -1,0 +1,35 @@
+<form id="widget-config-form" class="cve-chart-config" data-chart-config="trend">
+    <div class="form-group">
+        <label for="widget-title">Widget Title</label>
+        <input type="text" class="form-control" id="widget-title" name="title" value="{{ title|default:'CVE trend' }}">
+    </div>
+    <div class="form-group">
+        <label>Series</label>
+        <div class="cve-chart-series-list">
+            {% for row in series_rows %}
+            {% include "dashboards/widgets/cve_trend/_series_row.html" %}
+            {% endfor %}
+        </div>
+        <button type="button" class="btn btn-default btn-sm cve-chart-add-series">Add a series</button>
+    </div>
+    <div class="form-group">
+        <label for="cve-trend-period">Period</label>
+        <select class="form-control" id="cve-trend-period" name="period">
+            {% for period in period_choices %}
+            <option value="{{ period.value }}" {% if period.value == selected_period %}selected{% endif %}>{{ period.label }}</option>
+            {% endfor %}
+        </select>
+        <p class="help-block cve-chart-interval-hint">{{ interval_hint }}</p>
+    </div>
+    <div class="checkbox cve-chart-compare">
+        <label>
+            <input name="compare_previous" type="checkbox" value="1" {% if compare_previous %}checked{% endif %}>
+            Compare with previous period
+        </label>
+    </div>
+</form>
+<div class="cve-chart-series-prototype" hidden>
+    {% with row=series_rows.0 %}
+    {% include "dashboards/widgets/cve_trend/_series_row.html" %}
+    {% endwith %}
+</div>

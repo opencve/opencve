@@ -1,0 +1,64 @@
+<form id="widget-config-form" class="cve-chart-config" data-chart-config="breakdown">
+    <div class="form-group">
+        <label for="widget-title">Widget Title</label>
+        <input type="text" class="form-control" id="widget-title" name="title" value="{{ title|default:'CVE breakdown' }}">
+    </div>
+    <div class="form-group cve-chart-source">
+        <label for="cve-breakdown-source-type">Source</label>
+        <select class="form-control" id="cve-breakdown-source-type" name="source_type">
+            <option value="view" {% if source.type == "view" %}selected{% endif %}>Saved view</option>
+            <option value="project" {% if source.type == "project" %}selected{% endif %}>Project</option>
+            <option value="organization" {% if source.type == "organization" %}selected{% endif %}>Organization subscriptions</option>
+        </select>
+    </div>
+    <div class="form-group cve-chart-series-view">
+        <label for="cve-breakdown-view">Saved view</label>
+        <select class="form-control" id="cve-breakdown-view" name="source_view_id">
+            <option value=""></option>
+            {% for view in views %}
+            <option value="{{ view.id }}" {% if source.view_id == view.id|stringformat:"s" %}selected{% endif %}>{{ view.name }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="form-group cve-chart-series-project">
+        <label for="cve-breakdown-project">Project</label>
+        <select class="form-control" id="cve-breakdown-project" name="source_project_id">
+            <option value=""></option>
+            {% for project in projects %}
+            <option value="{{ project.id }}" {% if source.project_id == project.id|stringformat:"s" %}selected{% endif %}>{{ project.name }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="form-group">
+        <label for="cve-breakdown-period">Period</label>
+        <select class="form-control" id="cve-breakdown-period" name="period">
+            {% for period in period_choices %}
+            <option value="{{ period.value }}" {% if period.value == selected_period %}selected{% endif %}>{{ period.label }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="form-group">
+        <label for="cve-breakdown-group">Group by</label>
+        <select class="form-control" id="cve-breakdown-group" name="group_by">
+            {% for group in group_choices %}
+            <option value="{{ group.value }}" {% if group.value == selected_group_by %}selected{% endif %}>{{ group.label }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="form-group">
+        <label for="cve-breakdown-chart">Chart</label>
+        <select class="form-control" id="cve-breakdown-chart" name="chart">
+            <option value="donut" {% if selected_chart == "donut" %}selected{% endif %}>Donut</option>
+            <option value="horizontal_bar" {% if selected_chart == "horizontal_bar" %}selected{% endif %}>Horizontal bars</option>
+            <option value="vertical_bar" {% if selected_chart == "vertical_bar" %}selected{% endif %}>Vertical bars</option>
+        </select>
+    </div>
+    <div class="form-group cve-chart-limit-field">
+        <label for="cve-breakdown-limit">Limit</label>
+        <select class="form-control" id="cve-breakdown-limit" name="limit">
+            {% for limit in limits %}
+            <option value="{{ limit }}" {% if limit == selected_limit %}selected{% endif %}>{{ limit }}</option>
+            {% endfor %}
+        </select>
+    </div>
+</form>

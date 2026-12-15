@@ -1,0 +1,26 @@
+<p class="text-muted cve-chart-subtitle">{{ subtitle }}</p>
+{% if empty_message %}
+<p>{{ empty_message }}</p>
+{% else %}
+<div class="cve-chart-widget" data-cve-chart>
+    <div class="cve-chart-canvas-wrap">
+        <canvas></canvas>
+    </div>
+    <textarea class="cve-chart-payload" hidden readonly>{{ chart_json }}</textarea>
+</div>
+{% if multi_match_note %}
+<p class="text-muted">{{ multi_match_note }}</p>
+{% endif %}
+{% if links %}
+<p class="cve-chart-links">
+    {% if links|length == 1 %}
+    <a href="{{ links.0.url }}">View matching CVEs<svg class="cve-chart-link-arrow" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M2.5 7h8M7.5 3.5 11 7 7.5 10.5" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+    {% else %}
+    {% for link in links %}
+    <a href="{{ link.url }}">View matching CVEs<svg class="cve-chart-link-arrow" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M2.5 7h8M7.5 3.5 11 7 7.5 10.5" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+    <span class="text-muted">{{ link.label }}</span>{% if not forloop.last %} · {% endif %}
+    {% endfor %}
+    {% endif %}
+</p>
+{% endif %}
+{% endif %}
