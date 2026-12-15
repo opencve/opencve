@@ -5486,6 +5486,75 @@ a.cve-history-show-older:focus {
   padding: 14px 24px;
 }
 
+/* CVE chart widgets fill the grid cell and follow its size */
+.grid-stack-item-content.box:has([data-cve-chart]) {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+.grid-stack-item-content.box:has([data-cve-chart]) > .opencve-widget-header {
+  flex: 0 0 auto;
+}
+
+.grid-stack-item-content.box:has([data-cve-chart]) > .box-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.box-body > .widget-content:has([data-cve-chart]) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cve-chart-subtitle,
+[data-cve-chart] ~ p {
+  flex: 0 0 auto;
+}
+
+.cve-chart-subtitle {
+  text-align: center;
+}
+
+[data-cve-chart] {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+}
+
+.cve-chart-canvas-wrap {
+  bottom: 0;
+  left: 0;
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
+.cve-chart-canvas-wrap canvas {
+  display: block;
+}
+
+.cve-chart-links {
+  border-top: 1px solid #eceff3;
+  margin-bottom: 0;
+  margin-top: 8px;
+  padding-top: 10px;
+  text-align: center;
+}
+
+.cve-chart-link-arrow {
+  display: inline-block;
+  margin-left: 5px;
+  opacity: 0.45;
+  vertical-align: -2px;
+}
+
 /* Dashboard widgets — flex header (avoid AdminLTE .box-header > .box-tools absolute positioning) */
 .grid-stack-item-content > .box-header.opencve-widget-header {
   align-items: center;

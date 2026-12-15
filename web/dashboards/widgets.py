@@ -15,6 +15,25 @@ from projects.services.subscriptions import (
 )
 from projects.utils import build_report_listing_summary
 from users.models import User
+from dashboards.chart_data import (
+    GROUP_BY,
+    GROUP_BY_LABELS,
+    INTERVAL_HINTS,
+    LIMITS,
+    PERIOD_LABELS,
+    PERIODS,
+    accessible_active_projects,
+    accessible_views,
+    build_breakdown,
+    build_trend,
+    chart_json,
+    period_interval,
+    series_form_rows,
+    source_form_values,
+    validate_breakdown_config,
+    validate_trend_config,
+    resolve_source,
+)
 
 
 def list_widgets():
@@ -617,3 +636,116 @@ class AssignmentCvesWidget(Widget):
         )[:20]
 
         return self.render_index(trackers=trackers)
+
+
+class CveTrendWidget(Widget):
+    id = "cve_trend"
+    name = "CVE trend"
+    description = (
+        "Counts published CVEs over time for up to four saved views, projects, "
+        "or the organization subscriptions."
+    )
+
+    def validate_config(self, config):
+        cleaned = validate_trend_config(config)
+        for item in cleaned["series"]:
+            resolve_source(self.request, item, cleaned["period"])
+        return cleaned
+
+    def _form_config(self):
+        return self.raw_config if isinstance(self.raw_config, dict) else {}
+
+    def _form_period(self):
+        period = self._form_config().get("period") or "90d"
+        if period not in PERIODS:
+            return "90d"
+        return period
+
+    def config(self):
+        period = self._form_period()
+        return self.render_config(
+            views=accessible_views(self.request),
+            projects=accessible_active_projects(self.request),
+            series_rows=series_form_rows(self.raw_config),
+            period_choices=[
+                {"value": item, "label": PERIOD_LABELS[item]} for item in PERIODS
+            ],
+            selected_period=period,
+            interval_hint=INTERVAL_HINTS[period_interval(period)],
+            compare_previous=bool(self._form_config().get("compare_previous")),
+        )
+
+    def index(self):
+        payload = build_trend(self.request, self.configuration)
+        return self.render_index(
+            empty_message=payload["empty_message"],
+            subtitle=payload["subtitle"],
+            chart_json=chart_json(payload["chart"]),
+            links=payload["links"],
+            multi_match_note=payload["multi_match_note"],
+        )
+
+
+class CveBreakdownWidget(Widget):
+    id = "cve_breakdown"
+    name = "CVE breakdown"
+    description = (
+        "Splits one saved view, one project, or the organization subscriptions "
+        "into a donut or a bar chart."
+    )
+
+    def validate_config(self, config):
+        cleaned = validate_breakdown_config(config)
+        resolve_source(self.request, cleaned["source"], cleaned["period"])
+        return cleaned
+
+    def _form_config(self):
+        return self.raw_config if isinstance(self.raw_config, dict) else {}
+
+    def _form_period(self):
+        period = self._form_config().get("period") or "90d"
+        if period not in PERIODS:
+            return "90d"
+        return period
+
+    def config(self):
+        raw = self._form_config()
+        period = self._form_period()
+        group_by = raw.get("group_by") or "severity_highest"
+        if group_by not in GROUP_BY:
+            group_by = "severity_highest"
+        chart = raw.get("chart") or (
+            "horizontal_bar" if group_by in ("vendor", "product", "cwe") else "donut"
+        )
+        try:
+            limit = int(raw.get("limit", 5))
+        except (TypeError, ValueError):
+            limit = 5
+        if limit not in LIMITS:
+            limit = 5
+        return self.render_config(
+            views=accessible_views(self.request),
+            projects=accessible_active_projects(self.request),
+            source=source_form_values(raw),
+            period_choices=[
+                {"value": item, "label": PERIOD_LABELS[item]} for item in PERIODS
+            ],
+            selected_period=period,
+            group_choices=[
+                {"value": item, "label": GROUP_BY_LABELS[item]} for item in GROUP_BY
+            ],
+            selected_group_by=group_by,
+            selected_chart=chart,
+            limits=LIMITS,
+            selected_limit=limit,
+        )
+
+    def index(self):
+        payload = build_breakdown(self.request, self.configuration)
+        return self.render_index(
+            empty_message=payload["empty_message"],
+            subtitle=payload["subtitle"],
+            chart_json=chart_json(payload["chart"]),
+            links=payload["links"],
+            multi_match_note=payload["multi_match_note"],
+        )

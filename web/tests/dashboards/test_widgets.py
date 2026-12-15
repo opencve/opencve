@@ -1,5 +1,6 @@
 import re
 import uuid
+from urllib.parse import unquote
 from unittest.mock import patch, MagicMock
 from datetime import date, datetime, timezone as dt_timezone
 
@@ -10,6 +11,14 @@ from organizations.models import Membership
 from projects.models import Automation, CveTracker
 from users.models import UserTag
 
+from cves.models import Cve
+from dashboards.chart_data import (
+    EMPTY_PERIOD,
+    EMPTY_SUBSCRIPTIONS,
+    build_breakdown,
+    build_trend,
+    period_interval,
+)
 from dashboards.widgets import (
     list_widgets,
     Widget,
@@ -22,6 +31,8 @@ from dashboards.widgets import (
     LastReportsWidget,
     MyAssignedCvesWidget,
     AssignmentCvesWidget,
+    CveTrendWidget,
+    CveBreakdownWidget,
 )
 
 
@@ -2333,3 +2344,503 @@ def test_assignment_cves_widget_legacy_single_status_config_is_supported(
 
     assert cve_to_evaluate.cve_id in returned_cve_ids
     assert cve_resolved.cve_id not in returned_cve_ids
+
+
+WIDGET_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+NOW = datetime(2026, 6, 15, 12, 0, tzinfo=dt_timezone.utc)
+
+
+def _request(user, organization):
+    """Fake request carrying the user and the current organization."""
+    request = MagicMock()
+    request.user = user
+    request.current_organization = organization
+    return request
+
+
+def _cve(cve_id, created_at, vendors=None, weaknesses=None, metrics=None):
+    """Create a CVE published at a given date, without loading a fixture file."""
+    return Cve.objects.create(
+        cve_id=cve_id,
+        created_at=created_at,
+        vendors=vendors or [],
+        weaknesses=weaknesses or [],
+        metrics=metrics or {},
+    )
+
+
+def _trend_widget(request):
+    """Unconfigured trend widget, used to call validate_config directly."""
+    return CveTrendWidget(
+        request,
+        {
+            "id": WIDGET_ID,
+            "type": "cve_trend",
+            "title": "Trend",
+            "config": {},
+        },
+        validate_config=False,
+    )
+
+
+def _breakdown_widget(request):
+    """Unconfigured breakdown widget, used to call validate_config directly."""
+    return CveBreakdownWidget(
+        request,
+        {
+            "id": WIDGET_ID,
+            "type": "cve_breakdown",
+            "title": "Breakdown",
+            "config": {},
+        },
+        validate_config=False,
+    )
+
+
+@pytest.mark.django_db
+def test_cve_chart_widgets_reject_unknown_type(create_user, create_organization):
+    """A widget type that is not registered is refused."""
+    user = create_user()
+    org = create_organization("chart-org", user=user)
+    request = _request(user, org)
+    with pytest.raises(ValueError, match="Invalid widget type"):
+        CveTrendWidget(
+            request,
+            {"id": WIDGET_ID, "type": "not_a_widget", "title": "Trend", "config": {}},
+            validate_config=False,
+        )
+
+
+@pytest.mark.django_db
+def test_cve_trend_validate_config(
+    create_user, create_organization, create_project, create_view
+):
+    """Trend config: source types, access checks, series limits and compare_previous."""
+    user = create_user(username="trend-owner")
+    other = create_user(username="trend-other")
+    org = create_organization("trend-org", user=user)
+    create_organization("trend-other-org", user=other)
+    project = create_project(
+        name="opencve-app", organization=org, active=True, vendors=["linux"]
+    )
+    inactive = create_project(
+        name="opencve-old", organization=org, active=False, vendors=["linux"]
+    )
+    view = create_view(
+        name="Critical", query="vendor:linux", organization=org, privacy="public"
+    )
+    private = create_view(
+        name="Secret",
+        query="vendor:linux",
+        organization=org,
+        privacy="private",
+        user=other,
+    )
+    empty_view = create_view(
+        name="Empty", query="  ", organization=org, privacy="public"
+    )
+    request = _request(user, org)
+    widget = _trend_widget(request)
+
+    cleaned = widget.validate_config(
+        {
+            "series": [{"type": "view", "id": str(view.id)}],
+            "period": "7d",
+            "compare_previous": True,
+        }
+    )
+    assert cleaned["compare_previous"] is True
+    assert cleaned["period"] == "7d"
+
+    with pytest.raises(ValueError, match="Invalid source type"):
+        widget.validate_config({"series": [{"type": "query"}], "period": "90d"})
+    with pytest.raises(ValueError, match="Invalid view ID"):
+        widget.validate_config({"series": [{"type": "view"}], "period": "90d"})
+    with pytest.raises(ValueError, match="Invalid view ID"):
+        widget.validate_config(
+            {"series": [{"type": "view", "id": "nope"}], "period": "90d"}
+        )
+    with pytest.raises(ValueError, match="View not found"):
+        widget.validate_config(
+            {"series": [{"type": "view", "id": str(private.id)}], "period": "90d"}
+        )
+    with pytest.raises(ValueError, match="View query is empty"):
+        widget.validate_config(
+            {"series": [{"type": "view", "id": str(empty_view.id)}], "period": "90d"}
+        )
+    with pytest.raises(ValueError, match="Inactive project"):
+        widget.validate_config(
+            {"series": [{"type": "project", "id": str(inactive.id)}], "period": "90d"}
+        )
+    with pytest.raises(ValueError, match="at most 4 series"):
+        widget.validate_config(
+            {
+                "series": [{"type": "project", "id": str(project.id)}] * 5,
+                "period": "90d",
+            }
+        )
+    with pytest.raises(ValueError, match="only be selected once"):
+        widget.validate_config(
+            {
+                "series": [{"type": "organization"}, {"type": "organization"}],
+                "period": "90d",
+            }
+        )
+    with pytest.raises(ValueError, match="Invalid period"):
+        widget.validate_config(
+            {"series": [{"type": "project", "id": str(project.id)}], "period": "2d"}
+        )
+
+    several = widget.validate_config(
+        {
+            "series": [
+                {"type": "project", "id": str(project.id)},
+                {"type": "organization"},
+            ],
+            "period": "30d",
+            "compare_previous": True,
+        }
+    )
+    assert several["compare_previous"] is False
+
+
+@pytest.mark.django_db
+def test_cve_breakdown_validate_config(
+    create_user, create_organization, create_project
+):
+    """Breakdown config: a missing project id is refused, limit is ignored for severity."""
+    user = create_user()
+    org = create_organization("break-org", user=user)
+    project = create_project(name="opencve-infra", organization=org, vendors=["apache"])
+    request = _request(user, org)
+    widget = _breakdown_widget(request)
+
+    with pytest.raises(ValueError, match="Invalid project ID"):
+        widget.validate_config(
+            {
+                "source": {"type": "project", "id": ""},
+                "period": "90d",
+                "group_by": "cvss31",
+                "chart": "donut",
+            }
+        )
+    cleaned = widget.validate_config(
+        {
+            "source": {"type": "project", "id": str(project.id)},
+            "period": "90d",
+            "group_by": "severity_highest",
+            "chart": "donut",
+            "limit": 3,
+        }
+    )
+    assert cleaned["limit"] == 5
+
+
+@pytest.mark.django_db
+def test_cve_chart_widgets_reject_malformed_config(create_user, create_organization):
+    """Configs that are not objects raise ValueError, and the form still renders."""
+    user = create_user()
+    org = create_organization("malformed-org", user=user)
+    request = _request(user, org)
+    trend = _trend_widget(request)
+    breakdown = _breakdown_widget(request)
+
+    for config in (["series"], "series", 42):
+        with pytest.raises(ValueError, match="Invalid configuration"):
+            trend.validate_config(config)
+        with pytest.raises(ValueError, match="Invalid configuration"):
+            breakdown.validate_config(config)
+
+    with pytest.raises(ValueError, match="Invalid series"):
+        trend.validate_config({"series": ["view"], "period": "90d"})
+    with pytest.raises(ValueError, match="Invalid series"):
+        trend.validate_config({"series": {"type": "organization"}, "period": "90d"})
+    with pytest.raises(ValueError, match="Invalid source"):
+        breakdown.validate_config(
+            {"source": ["project"], "period": "90d", "group_by": "kev"}
+        )
+
+    for widget in (trend, breakdown):
+        widget.raw_config = ["not", "a", "dict"]
+        with patch("dashboards.widgets.render_to_string", return_value="form"):
+            assert widget.config() == "form"
+
+
+@pytest.mark.django_db
+def test_cve_trend_buckets_and_previous_period(
+    create_user, create_organization, create_project
+):
+    """Daily buckets fill gaps with 0, the previous period lines up, intervals follow the period."""
+    user = create_user()
+    org = create_organization("bucket-org", user=user)
+    project = create_project(
+        name="opencve-app",
+        organization=org,
+        vendors=["linux"],
+        products=["linux$PRODUCT$kernel"],
+    )
+    request = _request(user, org)
+    _cve(
+        "CVE-2026-1001",
+        datetime(2026, 6, 15, 10, tzinfo=dt_timezone.utc),
+        vendors=["linux"],
+    )
+    _cve(
+        "CVE-2026-1002",
+        datetime(2026, 6, 13, 10, tzinfo=dt_timezone.utc),
+        vendors=["linux"],
+    )
+    _cve(
+        "CVE-2026-1003",
+        datetime(2026, 6, 7, 10, tzinfo=dt_timezone.utc),
+        vendors=["linux"],
+    )
+    _cve(
+        "CVE-2026-1099", datetime(2026, 1, 1, tzinfo=dt_timezone.utc), vendors=["other"]
+    )
+
+    config = {
+        "series": [{"type": "project", "id": str(project.id)}],
+        "period": "7d",
+        "compare_previous": True,
+    }
+    with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+        payload = build_trend(request, config)
+
+    assert payload["interval"] == "day"
+    assert payload["subtitle"] == "Published CVEs · daily"
+    data = payload["chart"]["datasets"][0]["data"]
+    previous = payload["chart"]["datasets"][1]["data"]
+    assert payload["chart"]["datasets"][1]["label"] == "Previous period"
+    assert sum(data) == 2
+    assert 0 in data
+    june14 = payload["chart"]["labels"].index("Jun 14")
+    assert data[june14] == 0
+    assert sum(previous) == 1
+    assert "created<=7d" in unquote(payload["links"][0]["url"])
+    assert "project:opencve-app" in unquote(payload["links"][0]["url"])
+
+    for period, interval in (
+        ("15d", "day"),
+        ("30d", "week"),
+        ("90d", "week"),
+        ("365d", "month"),
+    ):
+        assert period_interval(period) == interval
+        with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+            ranged = build_trend(
+                request,
+                {
+                    "series": [{"type": "project", "id": str(project.id)}],
+                    "period": period,
+                },
+            )
+        assert ranged["interval"] == interval
+
+
+@pytest.mark.django_db
+def test_cve_trend_several_series_have_no_previous_dataset(
+    create_user, create_organization, create_project, create_view
+):
+    """Several series give one line each and no previous-period dataset."""
+    user = create_user()
+    org = create_organization("multi-org", user=user)
+    project = create_project(name="opencve-app", organization=org, vendors=["linux"])
+    view = create_view(
+        name="Linux view", query="vendor:linux", organization=org, privacy="public"
+    )
+    request = _request(user, org)
+    _cve(
+        "CVE-2026-2001",
+        datetime(2026, 6, 14, tzinfo=dt_timezone.utc),
+        vendors=["linux"],
+    )
+    config = {
+        "series": [
+            {"type": "view", "id": str(view.id)},
+            {"type": "project", "id": str(project.id)},
+        ],
+        "period": "30d",
+        "compare_previous": True,
+    }
+    with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+        payload = build_trend(request, config)
+    labels = [dataset["label"] for dataset in payload["chart"]["datasets"]]
+    assert labels == ["Linux view", "opencve-app"]
+    assert payload["chart"]["chart"] == "line"
+    assert "created<=30d" in unquote(payload["links"][0]["url"])
+    assert "vendor:linux" in unquote(payload["links"][0]["url"])
+
+
+@pytest.mark.django_db
+def test_cve_breakdown_severity_kev_and_products(
+    create_user, create_organization, create_project, create_view
+):
+    """Severity bands, highest CVSS, KEV, top products and the search links."""
+    user = create_user()
+    org = create_organization("mix-org", user=user)
+    project = create_project(
+        name="opencve-infra",
+        organization=org,
+        vendors=["apache"],
+        products=[
+            "apache$PRODUCT$httpd",
+            "apache$PRODUCT$tomcat",
+            "apache$PRODUCT$kafka",
+            "apache$PRODUCT$spark",
+        ],
+    )
+    view = create_view(
+        name="Apache view",
+        query="vendor:apache",
+        organization=org,
+        privacy="public",
+    )
+    request = _request(user, org)
+    created = datetime(2026, 6, 10, tzinfo=dt_timezone.utc)
+    _cve(
+        "CVE-2026-3001",
+        created,
+        vendors=["apache", "apache$PRODUCT$httpd", "apache$PRODUCT$tomcat"],
+        weaknesses=["CWE-79", "CWE-89"],
+        metrics={
+            "cvssV3_1": {"data": {"score": 4.2}},
+            "cvssV4_0": {"data": {"score": 9.2}},
+        },
+    )
+    _cve(
+        "CVE-2026-3002",
+        created,
+        vendors=["apache", "apache$PRODUCT$httpd"],
+        metrics={
+            "cvssV3_1": {"data": {"score": 5.0}},
+            "kev": {"data": {"dateAdded": "2026-06-01"}},
+        },
+    )
+    _cve(
+        "CVE-2026-3003",
+        created,
+        vendors=["apache", "apache$PRODUCT$kafka"],
+        metrics={"cvssV3_1": {"data": {"score": 7.4}}},
+    )
+    _cve(
+        "CVE-2026-3004",
+        created,
+        vendors=["apache", "apache$PRODUCT$spark"],
+        metrics={"cvssV3_1": {"data": {"score": 2.0}}},
+    )
+    _cve("CVE-2026-3005", created, vendors=["apache"], metrics={})
+    _cve(
+        "CVE-2026-3999",
+        datetime(2024, 1, 1, tzinfo=dt_timezone.utc),
+        vendors=["apache"],
+        metrics={"cvssV3_1": {"data": {"score": 10}}},
+    )
+
+    base = {
+        "source": {"type": "project", "id": str(project.id)},
+        "period": "90d",
+        "limit": 3,
+    }
+    with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+        cvss = build_breakdown(
+            request, {**base, "group_by": "cvss31", "chart": "donut"}
+        )
+        highest = build_breakdown(
+            request, {**base, "group_by": "severity_highest", "chart": "vertical_bar"}
+        )
+        kev = build_breakdown(
+            request, {**base, "group_by": "kev", "chart": "horizontal_bar"}
+        )
+        products = build_breakdown(
+            request, {**base, "group_by": "product", "chart": "donut", "limit": 3}
+        )
+        view_payload = build_breakdown(
+            request,
+            {
+                "source": {"type": "view", "id": str(view.id)},
+                "period": "90d",
+                "group_by": "cvss31",
+                "chart": "donut",
+            },
+        )
+        org_payload = build_breakdown(
+            request,
+            {
+                "source": {"type": "organization"},
+                "period": "90d",
+                "group_by": "kev",
+                "chart": "donut",
+            },
+        )
+
+    assert cvss["chart"]["labels"] == ["Critical", "High", "Medium", "Low", "No score"]
+    assert cvss["chart"]["datasets"][0]["data"] == [0, 1, 2, 1, 1]
+    assert cvss["chart"]["center_total"] == 5
+    assert highest["chart"]["datasets"][0]["data"] == [1, 1, 1, 1, 1]
+    assert kev["chart"]["labels"] == ["In KEV", "Not in KEV"]
+    assert kev["chart"]["datasets"][0]["data"] == [1, 4]
+    assert products["chart"]["labels"] == ["httpd", "kafka", "spark"]
+    assert products["chart"]["datasets"][0]["data"] == [2, 1, 1]
+    assert products["multi_match_note"]
+    assert "created<=90d" in unquote(view_payload["links"][0]["url"])
+    assert "vendor:apache" in unquote(view_payload["links"][0]["url"])
+    assert org_payload["links"] == []
+
+    widget = _breakdown_widget(request)
+    cleaned = widget.validate_config(
+        {**base, "group_by": "severity_highest", "chart": "donut", "limit": 3}
+    )
+    assert cleaned["limit"] == 5
+    with pytest.raises(ValueError, match="Invalid group by"):
+        widget.validate_config({**base, "group_by": "epss", "chart": "donut"})
+    with pytest.raises(ValueError, match="Invalid chart"):
+        widget.validate_config({**base, "group_by": "vendor", "chart": "pie"})
+
+
+@pytest.mark.django_db
+def test_cve_breakdown_empty_subscriptions_skip_catalog(
+    create_user, create_organization, create_project
+):
+    """A source without subscriptions never queries the whole CVE table."""
+    user = create_user()
+    org = create_organization("empty-org", user=user)
+    project = create_project(name="bare", organization=org)
+    request = _request(user, org)
+    _cve(
+        "CVE-2026-4001",
+        datetime(2026, 6, 10, tzinfo=dt_timezone.utc),
+        vendors=["linux"],
+        metrics={"cvssV3_1": {"data": {"score": 9}}},
+    )
+    with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+        payload = build_breakdown(
+            request,
+            {
+                "source": {"type": "project", "id": str(project.id)},
+                "period": "90d",
+                "group_by": "cvss31",
+                "chart": "donut",
+            },
+        )
+    assert payload["empty_message"] == EMPTY_SUBSCRIPTIONS
+    assert payload["chart"] is None
+
+    with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+        quiet = build_breakdown(
+            request,
+            {
+                "source": {
+                    "type": "project",
+                    "id": str(
+                        create_project(
+                            name="quiet", organization=org, vendors=["missing"]
+                        ).id
+                    ),
+                },
+                "period": "7d",
+                "group_by": "vendor",
+                "chart": "horizontal_bar",
+            },
+        )
+    assert quiet["empty_message"] == EMPTY_PERIOD
