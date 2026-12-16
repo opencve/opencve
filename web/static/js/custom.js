@@ -1241,6 +1241,86 @@ function getContrastedColor(str){
     grid.on('resize', resizeCveCharts);
     grid.on('resizestop', resizeCveCharts);
 
+    // Resizing must not move the widget. GridStack scrolls the page when the
+    // pointer nears the edge, and it shrinks the grid as the widget gets
+    // shorter. Either change shifts the scroll position, so the widget slides
+    // while its corner is dragged. Hold that scroll still. Only the drag
+    // handle moves a widget.
+    GridStack.Utils.updateScrollResize = function () {};
+
+    function dashboardScrollParent(el) {
+      var node = el && el.parentElement;
+      while (node && node !== document.body && node !== document.documentElement) {
+        var style = window.getComputedStyle(node);
+        if (/(auto|scroll)/.test(style.overflowY) || /(auto|scroll)/.test(style.overflow)) {
+          return node;
+        }
+        node = node.parentElement;
+      }
+      return document.scrollingElement || document.documentElement;
+    }
+
+    function naturalDashboardGridHeight() {
+      return grid.getRow() * grid.getCellHeight(true);
+    }
+
+    var resizeScrollLock = null;
+
+    function holdDashboardScroll(lock) {
+      if (!lock) return;
+      if (grid.el.getBoundingClientRect().height + 0.5 < lock.height) {
+        grid.el.style.height = lock.height + 'px';
+      }
+      if (lock.scrollEl.scrollTop + 0.5 < lock.scrollTop) {
+        lock.scrollEl.scrollTop = lock.scrollTop;
+      }
+    }
+
+    function trimDashboardGridHeight() {
+      if (resizeScrollLock) return;
+      var natural = naturalDashboardGridHeight();
+      if (grid.el.getBoundingClientRect().height <= natural + 1) return;
+      var scrollEl = dashboardScrollParent(grid.el);
+      var extraStarts = grid.el.getBoundingClientRect().top + natural;
+      if (extraStarts < scrollEl.getBoundingClientRect().bottom - 1) return;
+      grid.el.classList.add('opencve-grid-resizing');
+      grid.el.style.height = natural + 'px';
+      grid.el.classList.remove('opencve-grid-resizing');
+    }
+
+    grid.on('resizestart', function () {
+      var scrollEl = dashboardScrollParent(grid.el);
+      grid.el.classList.add('opencve-grid-resizing');
+      resizeScrollLock = {
+        scrollEl: scrollEl,
+        scrollTop: scrollEl.scrollTop,
+        height: grid.el.getBoundingClientRect().height
+      };
+    });
+    grid.on('resize', function () {
+      holdDashboardScroll(resizeScrollLock);
+    });
+    grid.on('resizestop', function () {
+      var lock = resizeScrollLock;
+      resizeScrollLock = null;
+      window.requestAnimationFrame(function () {
+        if (lock) {
+          var natural = naturalDashboardGridHeight();
+          grid.el.style.height = natural + 'px';
+          var needed = lock.scrollTop + lock.scrollEl.clientHeight;
+          var shortfall = needed - lock.scrollEl.scrollHeight;
+          if (shortfall > 0.5) {
+            grid.el.style.height = (natural + shortfall) + 'px';
+          }
+          if (lock.scrollEl.scrollTop + 0.5 < lock.scrollTop) {
+            lock.scrollEl.scrollTop = lock.scrollTop;
+          }
+        }
+        grid.el.classList.remove('opencve-grid-resizing');
+      });
+    });
+    dashboardScrollParent(grid.el).addEventListener('scroll', trimDashboardGridHeight);
+
     var CVE_CHART_INTERVAL_HINTS = {
       "7d": "Grouped by day",
       "15d": "Grouped by day",

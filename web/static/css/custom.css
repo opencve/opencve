@@ -5622,6 +5622,11 @@ a.cve-history-show-older:focus {
   width: 8px;
 }
 
+/* Keep the grid from animating its height while a widget is resized. */
+.grid-stack.opencve-grid-resizing {
+  transition: none !important;
+}
+
 #organization-ajax-messages:empty {
   display: none;
 }
