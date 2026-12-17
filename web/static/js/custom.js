@@ -1719,11 +1719,18 @@ function getContrastedColor(str){
       requestAnimationFrame(resizeCveCharts);
     }
 
+    // Show the help text of the source selected in a type select.
+    function cveChartSyncSourceHelp($scope, $select) {
+      $scope.find(".cve-chart-source-help").text($select.find("option:selected").data("help") || "");
+    }
+
     // Show the view or project select that matches the source type of a row.
     function cveChartSyncRow($row) {
-      var type = $row.find("[name=series_type], [name=source_type]").first().val();
+      var $type = $row.find("[name=series_type], [name=source_type]").first();
+      var type = $type.val();
       $row.find(".cve-chart-series-view").toggle(type === "view");
       $row.find(".cve-chart-series-project").toggle(type === "project");
+      cveChartSyncSourceHelp($row, $type);
     }
 
     // Wire the trend and breakdown config forms: dependent fields, series rows,
@@ -1736,9 +1743,11 @@ function getContrastedColor(str){
 
       function syncAllRows() {
         if ($form.data("chart-config") === "breakdown") {
-          var sourceType = $form.find("[name=source_type]").val();
+          var $sourceType = $form.find("[name=source_type]");
+          var sourceType = $sourceType.val();
           $form.find(".cve-chart-series-view").toggle(sourceType === "view");
           $form.find(".cve-chart-series-project").toggle(sourceType === "project");
+          cveChartSyncSourceHelp($form.find(".cve-chart-source"), $sourceType);
         } else {
           $form.find(".cve-chart-series-row").each(function () {
             cveChartSyncRow($(this));
@@ -1794,7 +1803,7 @@ function getContrastedColor(str){
             return $(this).val() === "organization";
           });
           if (duplicates.length) {
-            $select.val($select.data("prev") || "view");
+            $select.val($select.data("prev") || "project");
           }
         }
         syncAllRows();
@@ -1812,10 +1821,14 @@ function getContrastedColor(str){
         if ($form.find(".cve-chart-series-row").length >= 4) {
           return;
         }
+        // Organization subscriptions can only be charted once.
+        var hasOrganization = $form.find("[name=series_type]").filter(function () {
+          return $(this).val() === "organization";
+        }).length > 0;
         var $prototype = $(root).find(".cve-chart-series-prototype .cve-chart-series-row").first().clone();
         $prototype.find("select").each(function () {
           if ($(this).attr("name") === "series_type") {
-            $(this).val("view");
+            $(this).val(hasOrganization ? "project" : "organization");
           } else {
             $(this).val("");
           }
