@@ -53,6 +53,14 @@
             <option value="vertical_bar" {% if selected_chart == "vertical_bar" %}selected{% endif %}>Vertical bars</option>
         </select>
     </div>
+    <div class="form-group cve-chart-legend-field">
+        <label for="cve-breakdown-legend">Legend</label>
+        <select class="form-control" id="cve-breakdown-legend" name="legend">
+            {% for legend in legend_choices %}
+            <option value="{{ legend.value }}" {% if legend.value == selected_legend %}selected{% endif %}>{{ legend.label }}</option>
+            {% endfor %}
+        </select>
+    </div>
     <div class="form-group cve-chart-limit-field">
         <label for="cve-breakdown-limit">Limit</label>
         <select class="form-control" id="cve-breakdown-limit" name="limit">
