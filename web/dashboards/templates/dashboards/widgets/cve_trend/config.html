@@ -27,6 +27,14 @@
             Compare with previous period
         </label>
     </div>
+    <div class="form-group cve-chart-legend-field">
+        <label for="cve-trend-legend">Legend</label>
+        <select class="form-control" id="cve-trend-legend" name="legend">
+            {% for legend in legend_choices %}
+            <option value="{{ legend.value }}" {% if legend.value == selected_legend %}selected{% endif %}>{{ legend.label }}</option>
+            {% endfor %}
+        </select>
+    </div>
 </form>
 <div class="cve-chart-series-prototype" hidden>
     {% with row=series_rows.0 %}

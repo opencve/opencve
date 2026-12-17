@@ -21,6 +21,7 @@ from dashboards.chart_data import (
     build_trend,
     chart_json,
     default_chart,
+    legend_form_value,
     normalize_series,
     normalize_source,
     period_interval,
@@ -205,6 +206,7 @@ def test_validate_trend_config_from_form_fields():
         "series": [{"type": "organization"}],
         "period": "90d",
         "compare_previous": True,
+        "legend": "auto",
     }
 
     several = validate_trend_config(
@@ -246,6 +248,34 @@ def test_validate_breakdown_config_chart_and_limit():
         validate_breakdown_config({**base, "group_by": "product", "limit": "many"})
     with pytest.raises(ValueError, match="Invalid group by"):
         validate_breakdown_config({**base})
+
+
+def test_validate_configs_legend():
+    """Both widgets default to an auto legend, and unknown positions are refused."""
+    trend = {"series_type": "organization"}
+    breakdown = {"source_type": "organization", "group_by": "cvss31"}
+
+    assert validate_trend_config(trend)["legend"] == "auto"
+    assert validate_breakdown_config(breakdown)["legend"] == "auto"
+    for legend in ("auto", "top", "bottom", "left", "right", "hidden"):
+        assert validate_trend_config({**trend, "legend": legend})["legend"] == legend
+        assert (
+            validate_breakdown_config({**breakdown, "legend": legend})["legend"]
+            == legend
+        )
+
+    with pytest.raises(ValueError, match="Invalid legend"):
+        validate_trend_config({**trend, "legend": "center"})
+    with pytest.raises(ValueError, match="Invalid legend"):
+        validate_breakdown_config({**breakdown, "legend": "center"})
+
+
+def test_legend_form_value():
+    """The config forms preselect the stored legend, or the widget default."""
+    assert legend_form_value({}, "bottom") == "bottom"
+    assert legend_form_value(None, "right") == "right"
+    assert legend_form_value({"legend": "center"}, "right") == "right"
+    assert legend_form_value({"legend": "top"}, "right") == "top"
 
 
 def test_matching_query():
@@ -617,6 +647,7 @@ def test_build_trend_single_organization_series(
     assert payload["chart"]["chart"] == "area"
     assert payload["chart"]["datasets"][0]["fill"] is True
     assert payload["chart"]["datasets"][0]["label"] == "Organization subscriptions"
+    assert payload["chart"]["legend"] == "auto"
     assert payload["links"] == []
 
 
@@ -647,7 +678,13 @@ def test_build_breakdown_chart_options(
         )
         donut = build_breakdown(
             request,
-            {"source": source, "period": "30d", "group_by": "vendor", "chart": "donut"},
+            {
+                "source": source,
+                "period": "30d",
+                "group_by": "vendor",
+                "chart": "donut",
+                "legend": "top",
+            },
         )
 
     assert bars["subtitle"] == "infra · Last 30 days · CVSS 3.1"
@@ -658,4 +695,5 @@ def test_build_breakdown_chart_options(
     assert donut["chart"]["labels"] == ["apache", "nginx"]
     assert donut["chart"]["center_total"] == 2
     assert donut["chart"]["datasets"][0]["colors"] == list(DONUT_PALETTE[:2])
+    assert donut["chart"]["legend"] == "top"
     assert donut["multi_match_note"]
