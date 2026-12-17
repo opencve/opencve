@@ -2567,6 +2567,35 @@ def test_cve_chart_widgets_reject_malformed_config(create_user, create_organizat
 
 
 @pytest.mark.django_db
+def test_cve_chart_widgets_config_legend(create_user, create_organization):
+    """The forms preselect the stored legend, or auto for a new widget."""
+    user = create_user()
+    org = create_organization("legend-org", user=user)
+    request = _request(user, org)
+
+    def form_context(widget, raw_config):
+        widget.raw_config = raw_config
+        with patch("dashboards.widgets.render_to_string") as mock_render:
+            widget.config()
+        return mock_render.call_args[0][1]
+
+    trend = _trend_widget(request)
+    breakdown = _breakdown_widget(request)
+    assert form_context(trend, {})["selected_legend"] == "auto"
+    assert form_context(breakdown, {})["selected_legend"] == "auto"
+    assert form_context(trend, {"legend": "left"})["selected_legend"] == "left"
+    assert form_context(breakdown, {"legend": "hidden"})["selected_legend"] == "hidden"
+    assert [item["value"] for item in form_context(trend, {})["legend_choices"]] == [
+        "auto",
+        "top",
+        "bottom",
+        "left",
+        "right",
+        "hidden",
+    ]
+
+
+@pytest.mark.django_db
 def test_cve_trend_buckets_and_previous_period(
     create_user, create_organization, create_project
 ):

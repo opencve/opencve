@@ -16,17 +16,22 @@ from projects.services.subscriptions import (
 from projects.utils import build_report_listing_summary
 from users.models import User
 from dashboards.chart_data import (
+    BREAKDOWN_DEFAULT_LEGEND,
     GROUP_BY,
     GROUP_BY_LABELS,
     INTERVAL_HINTS,
+    LEGEND_LABELS,
+    LEGENDS,
     LIMITS,
     PERIOD_LABELS,
     PERIODS,
+    TREND_DEFAULT_LEGEND,
     accessible_active_projects,
     accessible_views,
     build_breakdown,
     build_trend,
     chart_json,
+    legend_form_value,
     period_interval,
     series_form_rows,
     source_form_values,
@@ -638,6 +643,10 @@ class AssignmentCvesWidget(Widget):
         return self.render_index(trackers=trackers)
 
 
+def _legend_choices():
+    return [{"value": item, "label": LEGEND_LABELS[item]} for item in LEGENDS]
+
+
 class CveTrendWidget(Widget):
     id = "cve_trend"
     name = "CVE trend"
@@ -673,6 +682,8 @@ class CveTrendWidget(Widget):
             selected_period=period,
             interval_hint=INTERVAL_HINTS[period_interval(period)],
             compare_previous=bool(self._form_config().get("compare_previous")),
+            legend_choices=_legend_choices(),
+            selected_legend=legend_form_value(self.raw_config, TREND_DEFAULT_LEGEND),
         )
 
     def index(self):
@@ -738,6 +749,8 @@ class CveBreakdownWidget(Widget):
             selected_chart=chart,
             limits=LIMITS,
             selected_limit=limit,
+            legend_choices=_legend_choices(),
+            selected_legend=legend_form_value(raw, BREAKDOWN_DEFAULT_LEGEND),
         )
 
     def index(self):

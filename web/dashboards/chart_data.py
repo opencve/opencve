@@ -72,6 +72,17 @@ RANKED_GROUPS = ("vendor", "product", "cwe")
 SEVERITY_GROUPS = ("severity_highest", "cvss31", "cvss40")
 CHARTS = ("donut", "horizontal_bar", "vertical_bar")
 LIMITS = (3, 5, 10)
+LEGENDS = ("auto", "top", "bottom", "left", "right", "hidden")
+LEGEND_LABELS = {
+    "auto": "Auto",
+    "top": "Top",
+    "bottom": "Bottom",
+    "left": "Left",
+    "right": "Right",
+    "hidden": "Hidden",
+}
+TREND_DEFAULT_LEGEND = "auto"
+BREAKDOWN_DEFAULT_LEGEND = "auto"
 SEVERITY_LABELS = ("Critical", "High", "Medium", "Low", "No score")
 # Same mapping as the statistics CVSS bars: critical, high, medium, low.
 SEVERITY_COLORS = ("#05032d", "#322797", "#3875cb", "#10caf9", "#c5c9d6")
@@ -154,6 +165,21 @@ def _clean_period(value):
     if period not in PERIODS:
         raise ValueError(f"Invalid period ({period})")
     return period
+
+
+def _clean_legend(value, default):
+    """Validate the legend position, using the widget default when it is missing."""
+    legend = value or default
+    if legend not in LEGENDS:
+        raise ValueError(f"Invalid legend ({legend})")
+    return legend
+
+
+def legend_form_value(config, default):
+    """Legend position preselected in a config form, ignoring invalid values."""
+    config = config if isinstance(config, dict) else {}
+    legend = config.get("legend") or default
+    return legend if legend in LEGENDS else default
 
 
 def _window(period, now=None):
@@ -300,6 +326,7 @@ def validate_trend_config(config):
         "series": series,
         "period": period,
         "compare_previous": compare_previous,
+        "legend": _clean_legend(config.get("legend"), TREND_DEFAULT_LEGEND),
     }
 
 
@@ -346,6 +373,7 @@ def validate_breakdown_config(config):
         "group_by": group_by,
         "chart": chart,
         "limit": limit,
+        "legend": _clean_legend(config.get("legend"), BREAKDOWN_DEFAULT_LEGEND),
     }
 
 
@@ -580,6 +608,7 @@ def build_trend(request, config, now=None):
             "labels": [_bucket_label(bucket, interval) for bucket in current_buckets],
             "datasets": datasets,
             "center_total": None,
+            "legend": cleaned["legend"],
         },
         "links": links if not (single and resolved[0].link is None) else [],
         "multi_match_note": None,
@@ -754,6 +783,7 @@ def build_breakdown(request, config, now=None):
                 }
             ],
             "center_total": center_total,
+            "legend": cleaned["legend"],
         },
         "links": links,
         "multi_match_note": MULTI_MATCH_NOTE if group_by in RANKED_GROUPS else None,
