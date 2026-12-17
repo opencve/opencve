@@ -14,6 +14,7 @@ from dashboards.chart_data import (
     RANKED_BAR_COLOR,
     SEVERITY_COLORS,
     SEVERITY_LABELS,
+    SOURCE_CHOICES,
     accessible_active_projects,
     accessible_views,
     bucket_starts,
@@ -150,8 +151,8 @@ def test_normalize_series_from_stored_config():
 
 
 def test_series_form_rows():
-    """The trend form shows one empty row for a new widget and the stored rows otherwise."""
-    empty_row = [{"type": "view", "view_id": "", "project_id": ""}]
+    """The trend form shows one organization row for a new widget and the stored rows otherwise."""
+    empty_row = [{"type": "organization", "view_id": "", "project_id": ""}]
     assert series_form_rows({}) == empty_row
     assert series_form_rows(None) == empty_row
     assert series_form_rows({"series": "broken"}) == empty_row
@@ -184,9 +185,24 @@ def test_normalize_source():
         normalize_source({})
 
 
+def test_source_choices():
+    """Sources are offered as Organization, Project then View, each with its help text."""
+    assert [choice["value"] for choice in SOURCE_CHOICES] == [
+        "organization",
+        "project",
+        "view",
+    ]
+    assert [choice["label"] for choice in SOURCE_CHOICES] == [
+        "Organization",
+        "Project",
+        "View",
+    ]
+    assert all(choice["help"].startswith("Include CVEs") for choice in SOURCE_CHOICES)
+
+
 def test_source_form_values():
-    """The breakdown form preselects the stored source, or an empty saved view."""
-    empty = {"type": "view", "view_id": "", "project_id": ""}
+    """The breakdown form preselects the stored source, or organization for a new widget."""
+    empty = {"type": "organization", "view_id": "", "project_id": ""}
     assert source_form_values({}) == empty
     assert source_form_values(None) == empty
     assert source_form_values({"source": {"type": "query"}}) == empty

@@ -25,6 +25,7 @@ from dashboards.chart_data import (
     LIMITS,
     PERIOD_LABELS,
     PERIODS,
+    SOURCE_CHOICES,
     TREND_DEFAULT_LEGEND,
     accessible_active_projects,
     accessible_views,
@@ -675,6 +676,7 @@ class CveTrendWidget(Widget):
         return self.render_config(
             views=accessible_views(self.request),
             projects=accessible_active_projects(self.request),
+            source_choices=SOURCE_CHOICES,
             series_rows=series_form_rows(self.raw_config),
             period_choices=[
                 {"value": item, "label": PERIOD_LABELS[item]} for item in PERIODS
@@ -737,6 +739,7 @@ class CveBreakdownWidget(Widget):
         return self.render_config(
             views=accessible_views(self.request),
             projects=accessible_active_projects(self.request),
+            source_choices=SOURCE_CHOICES,
             source=source_form_values(raw),
             period_choices=[
                 {"value": item, "label": PERIOD_LABELS[item]} for item in PERIODS
