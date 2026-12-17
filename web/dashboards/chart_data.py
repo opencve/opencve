@@ -17,6 +17,24 @@ from opencve.utils import is_valid_uuid
 from projects.services.subscriptions import project_subscription_vendor_keys
 from views.models import View
 
+SOURCE_CHOICES = (
+    {
+        "value": "organization",
+        "label": "Organization",
+        "help": "Include CVEs matching subscriptions across your organization.",
+    },
+    {
+        "value": "project",
+        "label": "Project",
+        "help": "Include CVEs matching subscriptions in a specific project.",
+    },
+    {
+        "value": "view",
+        "label": "View",
+        "help": "Include CVEs matching the filters of a saved view.",
+    },
+)
+
 PERIODS = ("7d", "15d", "30d", "90d", "365d")
 PERIOD_DELTAS = {
     "7d": timedelta(days=7),
@@ -274,13 +292,13 @@ def normalize_series(config):
 
 
 def series_form_rows(config):
-    """Rows of the trend form, with one empty saved-view row for a new widget."""
+    """Rows of the trend form, with one organization row for a new widget."""
     try:
         series = normalize_series(config if isinstance(config, dict) else {})
     except ValueError:
         series = []
     if not series:
-        return [{"type": "view", "view_id": "", "project_id": ""}]
+        return [{"type": "organization", "view_id": "", "project_id": ""}]
     rows = []
     for item in series:
         rows.append(
@@ -294,18 +312,18 @@ def series_form_rows(config):
 
 
 def source_form_values(config):
-    """Values preselected in the breakdown source fields."""
+    """Values preselected in the breakdown source fields, organization for a new widget."""
     config = config if isinstance(config, dict) else {}
     try:
         source = (
             normalize_source(config)
             if (config.get("source") or config.get("source_type"))
-            else {"type": "view", "id": ""}
+            else {"type": "organization"}
         )
     except ValueError:
-        source = {"type": "view", "id": ""}
+        source = {"type": "organization"}
     return {
-        "type": source.get("type") or "view",
+        "type": source.get("type") or "organization",
         "view_id": source.get("id", "") if source.get("type") == "view" else "",
         "project_id": source.get("id", "") if source.get("type") == "project" else "",
     }

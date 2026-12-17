@@ -2567,6 +2567,28 @@ def test_cve_chart_widgets_reject_malformed_config(create_user, create_organizat
 
 
 @pytest.mark.django_db
+def test_cve_chart_widgets_config_default_source(create_user, create_organization):
+    """New trend and breakdown widgets start on Organization, listed before Project and View."""
+    user = create_user()
+    org = create_organization("source-org", user=user)
+    request = _request(user, org)
+
+    for widget in (_trend_widget(request), _breakdown_widget(request)):
+        with patch("dashboards.widgets.render_to_string") as mock_render:
+            widget.config()
+        context = mock_render.call_args[0][1]
+        assert [choice["value"] for choice in context["source_choices"]] == [
+            "organization",
+            "project",
+            "view",
+        ]
+        if widget.type == "cve_trend":
+            assert context["series_rows"][0]["type"] == "organization"
+        else:
+            assert context["source"]["type"] == "organization"
+
+
+@pytest.mark.django_db
 def test_cve_chart_widgets_config_legend(create_user, create_organization):
     """The forms preselect the stored legend, or auto for a new widget."""
     user = create_user()
