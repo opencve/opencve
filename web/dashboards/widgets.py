@@ -1,6 +1,7 @@
 from django.db import models
 from django.db.models import Exists, OuterRef, Prefetch
 from django.template.loader import render_to_string
+from django.urls import reverse
 
 from changes.models import Change, Report
 from cves.models import Cve
@@ -545,7 +546,7 @@ class AssignmentCvesWidget(Widget):
         project_id = self.configuration.get("project_id", "")
         if project_id:
             if project_id not in {str(pk) for pk in accessible_ids}:
-                return self.render_index(trackers=[])
+                return self._render_trackers([])
             projects_qs = accessible_projects(
                 self.request.user, self.request.current_organization
             ).filter(id=project_id)
@@ -641,7 +642,28 @@ class AssignmentCvesWidget(Widget):
             trackers, key=lambda tracker: tracker.cve.updated_at, reverse=True
         )[:20]
 
-        return self.render_index(trackers=trackers)
+        return self._render_trackers(trackers)
+
+    def _get_explore_url(self):
+        organization = self.request.current_organization
+        projects = accessible_projects(self.request.user, organization).filter(
+            active=True
+        )
+        project_id = self.configuration.get("project_id", "")
+        if project_id:
+            projects = projects.filter(id=project_id)
+
+        names = list(projects.values_list("name", flat=True)[:2])
+        if len(names) == 1:
+            return reverse(
+                "project_vulnerabilities",
+                kwargs={"org_name": organization.name, "project_name": names[0]},
+            )
+        return reverse("list_projects", kwargs={"org_name": organization.name})
+
+    def _render_trackers(self, trackers):
+        explore_url = None if trackers else self._get_explore_url()
+        return self.render_index(trackers=trackers, explore_url=explore_url)
 
 
 def _legend_choices():

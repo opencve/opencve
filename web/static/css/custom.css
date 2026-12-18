@@ -5627,6 +5627,68 @@ a.cve-history-show-older:focus {
   min-height: 0;
 }
 
+/* Widget empty state, centered in the grid cell */
+.grid-stack-item-content.box:has(.widget-empty-state) {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+.grid-stack-item-content.box:has(.widget-empty-state) > .opencve-widget-header {
+  flex: 0 0 auto;
+}
+
+.grid-stack-item-content.box:has(.widget-empty-state) > .box-body,
+.box-body > .widget-content:has(.widget-empty-state) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.widget-empty-state {
+  align-items: center;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  overflow: auto;
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.widget-empty-state-icon {
+  align-items: center;
+  background-color: #f1effc;
+  border-radius: 50%;
+  color: #5648d8;
+  display: flex;
+  flex-shrink: 0;
+  height: 72px;
+  justify-content: center;
+  margin-bottom: 18px;
+  width: 72px;
+}
+
+.widget-empty-state-title {
+  color: #222;
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.widget-empty-state-text {
+  color: #6b7280;
+  font-size: 14px;
+  margin: 0 0 18px;
+}
+
+.widget-empty-state .btn {
+  font-weight: 600;
+  padding: 8px 24px;
+}
+
 .cve-chart-subtitle,
 [data-cve-chart] ~ p {
   flex: 0 0 auto;
