@@ -57,5 +57,16 @@
     </table>
 </div>
 {% else %}
-<p class="alert alert-info">No CVEs found.</p>
+<div class="widget-empty-state">
+    <div class="widget-empty-state-icon">
+        <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="8" y="2" width="8" height="4" rx="1"></rect>
+            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+            <path d="m9 14 2 2 4-4"></path>
+        </svg>
+    </div>
+    <h4 class="widget-empty-state-title">Start tracking your vulnerabilities</h4>
+    <p class="widget-empty-state-text">Assign CVEs, set remediation statuses and track your progress.</p>
+    <a href="{{ explore_url }}" class="btn btn-primary">Explore project CVEs</a>
+</div>
 {% endif %}
