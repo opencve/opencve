@@ -2346,6 +2346,86 @@ def test_assignment_cves_widget_legacy_single_status_config_is_supported(
     assert cve_resolved.cve_id not in returned_cve_ids
 
 
+def _assignment_cves_widget(user, organization, project_id=""):
+    """Build an AssignmentCvesWidget for the given user and organization."""
+    return AssignmentCvesWidget(
+        _request(user, organization),
+        {
+            "id": "0b7c8f5e-6a43-4d8e-9c1f-2f5a3b4c6d7e",
+            "type": "assignment_cves",
+            "title": "CVEs by Assignment",
+            "config": {"assignee_id": "", "status": [], "project_id": project_id},
+        },
+    )
+
+
+@pytest.mark.django_db
+def test_assignment_cves_widget_explore_url_without_trackers(
+    create_user, create_organization, create_project
+):
+    """The empty state links to the vulnerabilities of the only project, or to the projects list."""
+    user = create_user(username="user1")
+    org = create_organization(name="org1", user=user)
+    project1 = create_project(name="project1", organization=org, active=True)
+
+    with patch("dashboards.widgets.render_to_string") as mock_render:
+        _assignment_cves_widget(user, org).index()
+    assert (
+        mock_render.call_args[0][1]["explore_url"]
+        == "/org/org1/projects/project1/vulnerabilities"
+    )
+
+    create_project(name="project2", organization=org, active=True)
+    with patch("dashboards.widgets.render_to_string") as mock_render:
+        _assignment_cves_widget(user, org).index()
+    assert mock_render.call_args[0][1]["explore_url"] == "/org/org1/projects/"
+
+    with patch("dashboards.widgets.render_to_string") as mock_render:
+        _assignment_cves_widget(user, org, project_id=str(project1.id)).index()
+    assert (
+        mock_render.call_args[0][1]["explore_url"]
+        == "/org/org1/projects/project1/vulnerabilities"
+    )
+
+
+@pytest.mark.django_db
+def test_assignment_cves_widget_explore_url_with_trackers(
+    create_user, create_organization, create_project, create_cve
+):
+    """No empty state link is computed when trackers are displayed."""
+    user = create_user(username="user1")
+    org = create_organization(name="org1", user=user)
+    project = create_project(name="project1", organization=org, active=True)
+    cve = create_cve("CVE-2021-34181")
+    _align_project_subscriptions_with_cves(project, cve)
+    CveTracker.update_tracker(project=project, cve=cve, assignee=user)
+
+    with patch("dashboards.widgets.render_to_string") as mock_render:
+        _assignment_cves_widget(user, org).index()
+
+    context = mock_render.call_args[0][1]
+    assert len(context["trackers"]) == 1
+    assert context["explore_url"] is None
+
+
+@pytest.mark.django_db
+def test_assignment_cves_widget_empty_state_rendering(
+    create_user, create_organization, create_project
+):
+    """The empty widget renders the onboarding call to action instead of the table."""
+    user = create_user(username="user1")
+    org = create_organization(name="org1", user=user)
+    create_project(name="project1", organization=org, active=True)
+
+    html = _assignment_cves_widget(user, org).index()
+
+    assert "Start tracking your vulnerabilities" in html
+    assert 'href="/org/org1/projects/project1/vulnerabilities"' in html
+    assert "Explore project CVEs" in html
+    assert "No CVEs found." not in html
+    assert "<table" not in html
+
+
 WIDGET_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 NOW = datetime(2026, 6, 15, 12, 0, tzinfo=dt_timezone.utc)
 
