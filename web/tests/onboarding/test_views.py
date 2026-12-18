@@ -76,6 +76,17 @@ def test_onboarding_get_initial_notification_email_prefilled(auth_client, create
     assert email_input.get("value") == "john@example.com"
 
 
+def test_onboarding_get_initial_project_prefilled(auth_client, create_user):
+    """get_initial() pre-fills the project name, the organization stays empty."""
+    user = create_user(username="john", email="john@example.com")
+    client = auth_client(user)
+
+    response = client.get(reverse("onboarding"))
+    soup = BeautifulSoup(response.content, features="html.parser")
+    assert soup.find("input", {"name": "project"}).get("value") == "my-stack"
+    assert soup.find("input", {"name": "organization"}).get("value") == ""
+
+
 @freeze_time("2024-01-01")
 def test_onboarding_valid_form_minimal(auth_client, create_user):
     """Complete onboarding with only organization and project (no subscriptions, no notification)."""

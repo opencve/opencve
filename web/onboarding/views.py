@@ -139,6 +139,7 @@ class OnboardingFormView(
 
     def get_initial(self):
         initial = super().get_initial()
+        initial["project"] = "my-stack"
         initial["notification_email"] = self.request.user.email
         return initial
 
