@@ -98,35 +98,53 @@
         <div class="row">
           <div class="col-md-12">
             <div class="form-group">
+              <h3 class="onboarding-step-title">Choose what to monitor</h3>
+              <p class="help-block onboarding-step-intro">Select the vendors and products you want to monitor for vulnerabilities.</p>
+            </div>
+            <div class="form-group">
               <label for="onboarding-search-q">Search vendors or products</label>
               <div class="input-group">
-                <input type="text" id="onboarding-search-q" class="form-control" placeholder="e.g. django, fortinet, cisco, wordpress, terraform">
+                <input type="text" id="onboarding-search-q" class="form-control" placeholder="e.g. Fortinet, Django, Nginx">
                 <span class="input-group-btn">
                   <button type="button" class="btn btn-primary" id="onboarding-search-btn">Search</button>
                 </span>
               </div>
               <p id="onboarding-search-empty-message" class="text-danger onboarding-search-empty-message" style="display:none;"></p>
-              <p class="help-block">Select up to 5 vendors or products to start tracking vulnerabilities. Search for a technology you use and select what matters most to you. You can update your selection at any time after onboarding.</p>
-            </div>
-            <div id="onboarding-selected-count-wrapper" class="onboarding-selected-count-wrapper" style="display:none;">
-              <span id="onboarding-selected-count" class="onboarding-selected-count">0 / 5 selected</span>
-            </div>
-            <div id="onboarding-selected-tags" class="onboarding-selected-tags"></div>
-            <div id="onboarding-search-results" class="onboarding-search-results-wrapper">
-              <div id="onboarding-search-results-vendors" class="onboarding-search-results-block" style="display:none;">
-                <h5 class="onboarding-search-results-title">Vendors</h5>
-                <div id="onboarding-search-results-vendors-list" class="onboarding-search-results-list"></div>
-              </div>
-              <div id="onboarding-search-results-products" class="onboarding-search-results-block" style="display:none;">
-                <h5 class="onboarding-search-results-title">Products</h5>
-                <div id="onboarding-search-results-products-list" class="onboarding-search-results-list"></div>
+              <div id="onboarding-search-examples" class="onboarding-search-examples">
+                <span>Try searching for</span>
+                {% for example in "Microsoft,Fortinet,Cisco,Apache,Django"|split:"," %}
+                <button type="button" class="onboarding-search-example" data-query="{{ example|lower }}">{{ example }}</button>
+                {% endfor %}
               </div>
             </div>
-            <input type="hidden" name="selected_subscriptions" id="id_selected_subscriptions" value="{{ form.selected_subscriptions.value|default:'' }}">
-            {% if form.selected_subscriptions.errors %}<p class="text-danger">{{ form.selected_subscriptions.errors.0 }}</p>{% endif %}
+
+            <div class="form-group">
+              <div class="onboarding-selection-header">
+                <span class="onboarding-selection-title">Selected subscriptions</span>
+                <span id="onboarding-selected-count" class="onboarding-selected-count">0 / 5 selected</span>
+              </div>
+              <div id="onboarding-selected-tags" class="onboarding-selected-tags"></div>
+              <div id="onboarding-selected-empty" class="onboarding-selected-empty">Search for a vendor or product to get started.</div>
+
+              <div id="onboarding-search-results" class="onboarding-search-results" style="display:none;">
+                <div id="onboarding-search-results-empty" class="onboarding-search-results-empty"></div>
+                <div id="onboarding-search-results-vendors" style="display:none;">
+                  <div class="onboarding-search-results-title">Vendors</div>
+                  <div id="onboarding-search-results-vendors-list"></div>
+                </div>
+                <div id="onboarding-search-results-products" style="display:none;">
+                  <div class="onboarding-search-results-title">Products</div>
+                  <div id="onboarding-search-results-products-list"></div>
+                </div>
+              </div>
+              <p class="help-block">You can update your subscriptions at any time after onboarding.</p>
+              <input type="hidden" name="selected_subscriptions" id="id_selected_subscriptions" value="{{ form.selected_subscriptions.value|default:'' }}">
+              {% if form.selected_subscriptions.errors %}<p class="text-danger">{{ form.selected_subscriptions.errors.0 }}</p>{% endif %}
+            </div>
             <div class="form-group">
               <button type="button" class="btn btn-default" id="onboarding-prev-2">Previous</button>
-              <button type="button" class="btn btn-primary pull-right" id="onboarding-next-2">Next step</button>
+              <button type="button" class="btn btn-primary pull-right onboarding-next-2" id="onboarding-next-2" style="display:none;">Next step</button>
+              <button type="button" class="btn btn-link pull-right onboarding-next-2 onboarding-skip-btn" id="onboarding-skip-2">Skip for now</button>
             </div>
           </div>
         </div>

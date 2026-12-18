@@ -4000,15 +4000,16 @@ function getContrastedColor(str){
       if (selectedLabels.has(value)) return selectedLabels.get(value);
       if (value.indexOf(PRODUCT_SEP) !== -1) {
         var parts = value.split(PRODUCT_SEP);
-        return (parts[0] || '') + ' / ' + (parts[1] || '');
+        return (parts[1] || '') + ' (' + (parts[0] || '') + ')';
       }
-      return value;
+      return value + ' (vendor)';
     }
 
     function updateSelectedTags() {
       var $container = $('#onboarding-selected-tags');
       if (!$container.length) return;
-      $container.empty();
+      $container.empty().toggle(selectedSubscriptions.size > 0);
+      $('#onboarding-selected-empty').toggle(selectedSubscriptions.size === 0);
       selectedSubscriptions.forEach(function(value) {
         var label = $('<span class="onboarding-selected-tag-label">').text(getDisplayLabel(value));
         var $tag = $('<span class="onboarding-selected-tag">')
@@ -4042,13 +4043,42 @@ function getContrastedColor(str){
 
     function updateSelectedCount() {
       $('#onboarding-selected-count').text(selectedSubscriptions.size + ' / ' + MAX_SUBSCRIPTIONS + ' selected');
-      $('#onboarding-selected-count-wrapper').toggle(selectedSubscriptions.size >= 1);
+      $('#onboarding-next-2').toggle(selectedSubscriptions.size > 0);
+      $('#onboarding-skip-2').toggle(selectedSubscriptions.size === 0);
       $('#onboarding-search-results input[type="checkbox"]').each(function() {
         var key = $(this).val();
         var disabled = !selectedSubscriptions.has(key) && selectedSubscriptions.size >= MAX_SUBSCRIPTIONS;
         $(this).prop('disabled', disabled);
+        $(this).closest('.onboarding-result-row').toggleClass('onboarding-result-row-disabled', disabled);
       });
       updateSelectedTags();
+    }
+
+    function buildResultRow(value, label, title, meta, metaInline) {
+      var $row = $('<div class="onboarding-result-row" role="checkbox">');
+      var $cb = $('<input type="checkbox" class="onboarding-result-input" tabindex="-1">').val(value);
+      $row.on('click', function() {
+        if ($cb.prop('disabled')) return;
+        $cb.prop('checked', !$cb.prop('checked')).trigger('change');
+      });
+      if (selectedSubscriptions.has(value)) $cb.prop('checked', true);
+      $cb.on('change', function() {
+        if (this.checked) {
+          if (selectedSubscriptions.size >= MAX_SUBSCRIPTIONS) { $cb.prop('checked', false); return; }
+          selectedSubscriptions.add(value);
+          selectedLabels.set(value, label);
+        } else {
+          selectedSubscriptions.delete(value);
+          selectedLabels.delete(value);
+        }
+        $row.attr('aria-checked', this.checked);
+        updateSelectedCount();
+      });
+      $row.attr('aria-checked', $cb.prop('checked'));
+      var $text = $('<span class="onboarding-result-text">')
+        .append($('<span class="onboarding-result-name">').text(title));
+      $text.append($('<span>').addClass(metaInline ? 'onboarding-result-meta-inline' : 'onboarding-result-meta').text(meta));
+      return $row.append($cb).append('<span class="onboarding-result-check"></span>').append($text);
     }
 
     function syncHiddenSubscriptions() {
@@ -4080,7 +4110,7 @@ function getContrastedColor(str){
     });
 
     $('#onboarding-prev-2').on('click', function() { showStep(1); });
-    $('#onboarding-next-2').on('click', function() {
+    $('.onboarding-next-2').on('click', function() {
       syncHiddenSubscriptions();
       showStep(3);
     });
@@ -4110,6 +4140,12 @@ function getContrastedColor(str){
       $('#onboarding-search-empty-message').hide().text('');
     });
 
+    $('.onboarding-search-example').on('click', function() {
+      $('#onboarding-search-q').val($(this).data('query'));
+      $('#onboarding-search-empty-message').hide().text('');
+      $('#onboarding-search-btn').trigger('click');
+    });
+
     $('#onboarding-search-btn').on('click', function() {
       var q = $('#onboarding-search-q').val().trim();
       var $vendorsList = $('#onboarding-search-results-vendors-list');
@@ -4119,12 +4155,14 @@ function getContrastedColor(str){
       var $emptyBlock = $('#onboarding-search-results-empty');
 
       if (!q) {
-        $emptyBlock.html('<p class="text-muted">Enter a search term and click Search.</p>').show();
-        $vendorsBlock.add($productsBlock).hide();
+        $('#onboarding-search-empty-message').text('Please enter text to search for vendors or products.').show();
         return;
       }
 
-      $emptyBlock.html('<p class="text-muted">Loading...</p>').show();
+      $('#onboarding-search-examples').hide();
+      $('#onboarding-selected-empty').text('No vendor or product selected yet.');
+      $('#onboarding-search-results').show();
+      $emptyBlock.removeClass('text-danger').text('Loading...').show();
       $vendorsBlock.add($productsBlock).hide();
       $vendorsList.empty();
       $productsList.empty();
@@ -4134,64 +4172,29 @@ function getContrastedColor(str){
           $vendorsList.empty();
           $productsList.empty();
 
-          if (data.vendors && data.vendors.length) {
-            $.each(data.vendors, function(_, v) {
-              var $label = $('<label class="checkbox-inline onboarding-checkbox-item">');
-              var $cb = $('<input type="checkbox">').attr({ value: v.name, 'data-human-name': v.human_name });
-              if (selectedSubscriptions.has(v.name)) $cb.prop('checked', true);
-              $cb.on('change', function() {
-                if (this.checked) {
-                  if (selectedSubscriptions.size >= MAX_SUBSCRIPTIONS) { $cb.prop('checked', false); return; }
-                  selectedSubscriptions.add(v.name);
-                  selectedLabels.set(v.name, v.human_name);
-                } else {
-                  selectedSubscriptions.delete(v.name);
-                  selectedLabels.delete(v.name);
-                }
-                updateSelectedCount();
-              });
-              $label.append($cb).append(' ' + v.human_name);
-              $vendorsList.append($label).append('<br>');
-            });
-          }
+          $.each(data.vendors || [], function(_, v) {
+            var label = v.human_name + ' (vendor)';
+            $vendorsList.append(buildResultRow(v.name, label, v.human_name, 'All products from ' + v.human_name, false));
+          });
 
-          if (data.products && data.products.length) {
-            $.each(data.products, function(_, p) {
-              var displayName = p.human_name + ' (' + p.vendor + ')';
-              var $label = $('<label class="checkbox-inline onboarding-checkbox-item">');
-              var $cb = $('<input type="checkbox">').attr({ value: p.vendored_name, 'data-human-name': displayName });
-              if (selectedSubscriptions.has(p.vendored_name)) $cb.prop('checked', true);
-              $cb.on('change', function() {
-                if (this.checked) {
-                  if (selectedSubscriptions.size >= MAX_SUBSCRIPTIONS) { $cb.prop('checked', false); return; }
-                  selectedSubscriptions.add(p.vendored_name);
-                  selectedLabels.set(p.vendored_name, displayName);
-                } else {
-                  selectedSubscriptions.delete(p.vendored_name);
-                  selectedLabels.delete(p.vendored_name);
-                }
-                updateSelectedCount();
-              });
-              $label.append($cb).append(' ' + displayName);
-              $productsList.append($label).append('<br>');
-            });
-          }
+          $.each(data.products || [], function(_, p) {
+            var label = p.human_name + ' (' + p.vendor + ')';
+            $productsList.append(buildResultRow(p.vendored_name, label, p.human_name, '(' + p.vendor + ')', true));
+          });
 
           var hasVendors = data.vendors && data.vendors.length;
           var hasProducts = data.products && data.products.length;
           if (hasVendors || hasProducts) {
             $emptyBlock.hide();
-            if (hasVendors) $vendorsBlock.show();
-            if (hasProducts) $productsBlock.show();
+            $vendorsBlock.toggle(!!hasVendors);
+            $productsBlock.toggle(!!hasProducts);
           } else {
-            $emptyBlock.html('<p class="text-muted">No vendors or products found. Try another term.</p>').show();
-            $vendorsBlock.add($productsBlock).hide();
+            $emptyBlock.text('No vendors or products found. Try another term.').show();
           }
           updateSelectedCount();
         })
         .fail(function() {
-          $emptyBlock.html('<p class="text-danger">Search failed. Please try again.</p>').show();
-          $vendorsBlock.add($productsBlock).hide();
+          $emptyBlock.addClass('text-danger').text('Search failed. Please try again.').show();
         });
     });
 
