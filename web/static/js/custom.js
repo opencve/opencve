@@ -4195,15 +4195,29 @@ function getContrastedColor(str){
         });
     });
 
-    function setNotificationFieldsEnabled(enabled) {
-      $('#id_notification_email, #id_cvss_version, #id_cvss_min').prop('disabled', !enabled);
-      $('#id_cvss_min').prop('required', enabled);
+    function updateNotificationFields() {
+      var enabled = $('#id_enable_notification').is(':checked');
+      var channel = $('input[name="notification_type"]:checked').val() || 'email';
+      var severity = $('input[name="severity"]:checked').val() || 'all';
+
       $('#onboarding-notification-fields').toggleClass('onboarding-notification-fields-disabled', !enabled);
+      $('#onboarding-notification-fields').find('input').prop('disabled', !enabled);
+
+      $('.onboarding-channel-option').each(function() {
+        $(this).toggleClass('onboarding-channel-option-active', $(this).find('input').val() === channel);
+      });
+      $('.onboarding-channel-field').each(function() {
+        var active = $(this).data('channel') === channel;
+        $(this).toggle(active);
+        $(this).find('input').prop('required', enabled && active);
+      });
+
+      $('#onboarding-custom-cvss').toggle(severity === 'custom');
+      $('#id_custom_cvss_min').prop('required', enabled && severity === 'custom');
+      $('#onboarding-severity-help').toggle(severity !== 'all');
     }
-    $('#id_enable_email_notification').on('change', function() {
-      setNotificationFieldsEnabled(this.checked);
-    });
-    setNotificationFieldsEnabled($('#id_enable_email_notification').is(':checked'));
+    $('#id_enable_notification, input[name="notification_type"], input[name="severity"]').on('change', updateNotificationFields);
+    updateNotificationFields();
 
     // Restore selected subscriptions from form (e.g. after validation error)
     // Decode a minimal set of HTML entities without reinterpreting the string as HTML.
