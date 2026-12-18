@@ -19,6 +19,31 @@ from projects.models import Automation, Notification, Project
 from projects.utils import send_notification_confirmation_email
 
 
+def _build_conditions(cvss_threshold):
+    """
+    Build the alert conditions tree. Without threshold, the single empty AND
+    group matches every CVE, including those without any CVSS score.
+    """
+    if cvss_threshold is None:
+        return {"operator": "OR", "children": [{"operator": "AND", "children": []}]}
+
+    return {
+        "operator": "OR",
+        "children": [
+            {
+                "operator": "AND",
+                "children": [
+                    {
+                        "type": "cvss_gte",
+                        "value": {"version": version, "value": cvss_threshold},
+                    }
+                ],
+            }
+            for version in ("v3.1", "v4.0")
+        ],
+    }
+
+
 class OnboardingMixin:
     """Ensure onboarding views are only available for users without organization."""
 
@@ -97,15 +122,20 @@ class OnboardingFormView(
     )
 
     def get_success_message(self, cleaned_data):
-        if cleaned_data.get("enable_email_notification") and cleaned_data.get(
-            "notification_email"
-        ):
+        if not cleaned_data.get("enable_notification"):
+            return super().get_success_message(cleaned_data)
+
+        if cleaned_data["notification_type"] == "email":
             return (
                 "A confirmation email has been sent to %s. "
                 "Click the link in the email to activate notifications."
                 % cleaned_data["notification_email"]
             )
-        return super().get_success_message(cleaned_data)
+        return (
+            "Welcome to OpenCVE! Your %s notification is active: "
+            "you will be alerted when new CVEs match your subscriptions."
+            % cleaned_data["notification_type"].capitalize()
+        )
 
     def get_initial(self):
         initial = super().get_initial()
@@ -152,49 +182,27 @@ class OnboardingFormView(
                     subscriptions=subscriptions,
                 )
 
-                # Create a new automation for the notification
-                if data.get("enable_email_notification"):
-                    extras = {
-                        "email": data["notification_email"],
-                        "created_by_email": self.request.user.email,
-                        "confirmation_token": secrets.token_urlsafe(32),
-                    }
+                # Create the notification and its alert automation
+                if data.get("enable_notification"):
+                    notification_type = data["notification_type"]
                     notification = Notification.objects.create(
-                        name="Email notifications",
-                        type="email",
-                        is_enabled=False,
+                        name=f"{notification_type.capitalize()} notifications",
+                        type=notification_type,
+                        is_enabled=notification_type != "email",
                         project=project,
                         configuration={
-                            "extras": extras,
+                            "extras": self._build_notification_extras(data),
                         },
                     )
 
-                    cvss_conditions = [
-                        {
-                            "type": "cvss_gte",
-                            "value": {
-                                "version": data.get("cvss_version") or "v3.1",
-                                "value": data.get("cvss_min") or 0,
-                            },
-                        }
-                    ]
-
                     Automation.objects.create(
-                        name="Recently published CVEs",
+                        name="Vulnerability alerts",
                         trigger_type=Automation.TRIGGER_ALERT,
                         is_enabled=True,
                         project=project,
                         configuration={
                             "triggers": ["cve_enters_project"],
-                            "conditions": {
-                                "operator": "OR",
-                                "children": [
-                                    {
-                                        "operator": "AND",
-                                        "children": cvss_conditions,
-                                    }
-                                ],
-                            },
+                            "conditions": _build_conditions(form.get_cvss_threshold()),
                             "actions": [
                                 {
                                     "type": "send_notification",
@@ -211,7 +219,19 @@ class OnboardingFormView(
                 return self.form_invalid(form)
             raise
 
-        if notification:
+        if notification and notification.type == "email":
             send_notification_confirmation_email(notification, self.request)
 
         return super().form_valid(form)
+
+    def _build_notification_extras(self, data):
+        notification_type = data["notification_type"]
+        if notification_type == "slack":
+            return {"webhook_url": data["slack_webhook_url"]}
+        if notification_type == "webhook":
+            return {"url": data["webhook_url"], "headers": {}}
+        return {
+            "email": data["notification_email"],
+            "created_by_email": self.request.user.email,
+            "confirmation_token": secrets.token_urlsafe(32),
+        }

@@ -54,7 +54,7 @@
       <div class="onboarding-stepper-step" data-step="3">
         <div class="onboarding-stepper-circle">3</div>
         <div class="onboarding-stepper-label">Notifications</div>
-        <div class="onboarding-stepper-sublabel">Receive vulnerability email alerts</div>
+        <div class="onboarding-stepper-sublabel">Receive vulnerability alerts</div>
       </div>
     </div>
 
@@ -134,40 +134,72 @@
         <div class="row">
           <div class="col-md-12">
             <div class="form-group">
-              <div class="checkbox">
-                <label>
-                  <input type="checkbox" name="enable_email_notification" id="id_enable_email_notification" value="1" {% if form.enable_email_notification.value %}checked{% endif %}>
-                  Enable email notifications?
-                </label>
-                <p class="help-block">You’ll receive an email whenever a new CVE affects the vendors or products you track.</p>
-              </div>
-            </div>
-            <div id="onboarding-notification-fields" class="onboarding-notification-fields onboarding-notification-fields-disabled">
-              <div class="form-group">
-                <label for="id_notification_email">Email address</label>
-                <input type="email" name="notification_email" id="id_notification_email" class="form-control" value="{{ form.notification_email.value|default:'' }}" disabled>
-                {% if form.notification_email.errors %}<p class="text-danger">{{ form.notification_email.errors.0 }}</p>{% endif %}
-              </div>
-              <div class="form-group">
-                <div class="onboarding-cvss-condition">
-                  <span class="onboarding-cvss-sentence">
-                    The CVSS
-                    <select name="cvss_version" id="id_cvss_version" class="form-control onboarding-cvss-inline" disabled>
-                      {% for value, label in form.fields.cvss_version.choices %}
-                      <option value="{{ value }}" {% if form.cvss_version.value|default:"v3.1" == value %}selected{% endif %}>{{ label }}</option>
-                      {% endfor %}
-                    </select>
-                    score is greater than or equal to
-                    <input type="number" name="cvss_min" id="id_cvss_min" class="form-control onboarding-cvss-inline" min="0" max="9" step="1" value="{{ form.cvss_min.value|default:0 }}" disabled>
-                  </span>
-                </div>
-                {% if form.cvss_min.errors %}<p class="text-danger">{{ form.cvss_min.errors.0 }}</p>{% endif %}
-                {% if form.cvss_version.errors %}<p class="text-danger">{{ form.cvss_version.errors.0 }}</p>{% endif %}
-              </div>
+              <h3 class="onboarding-alerts-title">Set up vulnerability alerts</h3>
             </div>
             <div class="form-group">
+              <div class="checkbox">
+                <label>
+                  <input type="checkbox" name="enable_notification" id="id_enable_notification" value="1" {% if form.enable_notification.value %}checked{% endif %}>
+                  Enable notifications
+                </label>
+                <p class="help-block">Receive alerts when new CVEs match the vendors or products you monitor. Alerts are processed hourly.</p>
+              </div>
+            </div>
+            {% with selected_type=form.notification_type.value|default:"email" selected_severity=form.severity.value|default:"all" %}
+            <div id="onboarding-notification-fields" class="onboarding-notification-fields">
+              <div class="form-group">
+                <label>Notification channel</label>
+                <div class="onboarding-channel-list">
+                  {% for value, label in form.fields.notification_type.choices %}
+                  <label class="onboarding-channel-option{% if selected_type == value %} onboarding-channel-option-active{% endif %}">
+                    <input type="radio" name="notification_type" value="{{ value }}" {% if selected_type == value %}checked{% endif %}>
+                    <img src="{% static 'img/'|add:value|add:'.png' %}" alt="{{ label }}">
+                    <span>{{ label }}</span>
+                  </label>
+                  {% endfor %}
+                </div>
+              </div>
+
+              <div class="form-group onboarding-channel-field" data-channel="email">
+                <label for="id_notification_email">Email address</label>
+                <input type="email" name="notification_email" id="id_notification_email" class="form-control" value="{{ form.notification_email.value|default:'' }}">
+                {% if form.notification_email.errors %}<p class="text-danger">{{ form.notification_email.errors.0 }}</p>{% endif %}
+              </div>
+              <div class="form-group onboarding-channel-field" data-channel="slack">
+                <label for="id_slack_webhook_url">Slack webhook URL</label>
+                <input type="url" name="slack_webhook_url" id="id_slack_webhook_url" class="form-control" placeholder="https://hooks.slack.com/services/..." value="{{ form.slack_webhook_url.value|default:'' }}">
+                {% if form.slack_webhook_url.errors %}<p class="text-danger">{{ form.slack_webhook_url.errors.0 }}</p>{% endif %}
+              </div>
+              <div class="form-group onboarding-channel-field" data-channel="webhook">
+                <label for="id_webhook_url">Webhook URL</label>
+                <input type="url" name="webhook_url" id="id_webhook_url" class="form-control" placeholder="https://example.com/opencve" value="{{ form.webhook_url.value|default:'' }}">
+                <p class="help-block">OpenCVE will send a POST request with a JSON payload. Custom HTTP headers can be added later in the notification settings.</p>
+                {% if form.webhook_url.errors %}<p class="text-danger">{{ form.webhook_url.errors.0 }}</p>{% endif %}
+              </div>
+
+              <div class="form-group">
+                <label>Which vulnerabilities should trigger an alert?</label>
+                {% for value, label in form.fields.severity.choices %}
+                <div class="radio onboarding-severity-option">
+                  <label>
+                    <input type="radio" name="severity" value="{{ value }}" {% if selected_severity == value %}checked{% endif %}>
+                    {{ label }}
+                  </label>
+                </div>
+                {% endfor %}
+                <div id="onboarding-custom-cvss" class="onboarding-custom-cvss">
+                  CVSS score greater than or equal to
+                  <input type="number" name="custom_cvss_min" id="id_custom_cvss_min" class="form-control" min="0" max="10" step="1" value="{{ form.custom_cvss_min.value|default_if_none:'' }}">
+                </div>
+                <p id="onboarding-severity-help" class="help-block">Both CVSS v3.1 and v4.0 scores are checked, so CVEs scored with only one of them are not missed.</p>
+                {% if form.custom_cvss_min.errors %}<p class="text-danger">{{ form.custom_cvss_min.errors.0 }}</p>{% endif %}
+                {% if form.severity.errors %}<p class="text-danger">{{ form.severity.errors.0 }}</p>{% endif %}
+              </div>
+            </div>
+            {% endwith %}
+            <div class="form-group">
               <button type="button" class="btn btn-default" id="onboarding-prev-3">Previous</button>
-              <button type="submit" class="btn btn-primary pull-right" name="save">Finish account creation</button>
+              <button type="submit" class="btn btn-primary pull-right" name="save">Go to dashboard</button>
             </div>
           </div>
         </div>
