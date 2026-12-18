@@ -69,16 +69,19 @@
         <div class="row">
           <div class="col-md-12">
             <div class="form-group">
+              <h3 class="onboarding-step-title">Set up your workspace</h3>
+            </div>
+            <div class="form-group">
               <label for="id_organization">Organization <span class="onboarding-required-star">*</span></label>
-              <input type="text" name="organization" id="id_organization" class="form-control" placeholder="Acme" value="{{ form.organization.value|default:'' }}" maxlength="100" required>
-              <p class="help-block">Your organization is the main place to manage members and projects.</p>
+              <input type="text" name="organization" id="id_organization" class="form-control" placeholder="e.g. Acme" value="{{ form.organization.value|default:'' }}" maxlength="100" required>
+              <p class="help-block">Manage your projects and team members in one place.</p>
               {% if form.organization.errors %}<p class="text-danger">{{ form.organization.errors.0 }}</p>{% endif %}
               <p id="onboarding-org-error" class="text-danger onboarding-step1-error" style="display:none;"></p>
             </div>
             <div class="form-group">
               <label for="id_project">Project <span class="onboarding-required-star">*</span></label>
-              <input type="text" name="project" id="id_project" class="form-control" placeholder="Default" value="{{ form.project.value|default:'' }}" maxlength="100" required>
-              <p class="help-block">Your project lets you organize your subscriptions (the technologies you want to track) and notifications (how you want to be alerted).</p>
+              <input type="text" name="project" id="id_project" class="form-control" placeholder="e.g. infrastructure" value="{{ form.project.value|default:'' }}" maxlength="100" required>
+              <p class="help-block">Group the technologies you want to monitor and configure your alerts.</p>
               {% if form.project.errors %}<p class="text-danger">{{ form.project.errors.0 }}</p>{% endif %}
               <p id="onboarding-project-error" class="text-danger onboarding-step1-error" style="display:none;"></p>
             </div>
@@ -134,7 +137,7 @@
         <div class="row">
           <div class="col-md-12">
             <div class="form-group">
-              <h3 class="onboarding-alerts-title">Set up vulnerability alerts</h3>
+              <h3 class="onboarding-step-title">Set up vulnerability alerts</h3>
             </div>
             <div class="form-group">
               <div class="checkbox">
