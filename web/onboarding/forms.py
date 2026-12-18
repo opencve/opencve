@@ -67,15 +67,13 @@ class OnboardingForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super(OnboardingForm, self).__init__(*args, **kwargs)
-        self.fields["organization"].widget.attrs["placeholder"] = "Acme"
+        self.fields["organization"].widget.attrs["placeholder"] = "e.g. Acme"
         self.fields["organization"].help_text = (
-            "The organization is the main place to manage members and projects. "
-            "Tip: if you don't have one, you can use your username instead."
+            "Manage your projects and team members in one place."
         )
-        self.fields["project"].widget.attrs["placeholder"] = "Default"
+        self.fields["project"].widget.attrs["placeholder"] = "e.g. infrastructure"
         self.fields["project"].help_text = (
-            "Projects let you organize your subscriptions and notifications "
-            "based on your own categories."
+            "Group the technologies you want to monitor and configure your alerts."
         )
         self.helper = FormHelper()
         self.helper.form_tag = True
