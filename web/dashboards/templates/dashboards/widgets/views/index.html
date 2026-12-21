@@ -18,11 +18,8 @@
     {% endfor %}
 </div>
 {% else %}
-<p class="alert alert-info">
-    You don’t have any saved views yet.
-    <br />
-    Create one by <a href="{% url 'create_view' org_name=request.current_organization.name %}">clicking here</a> to save your custom query.
-</p>
+{% url 'create_view' org_name=request.current_organization.name as create_view_url %}
+{% include "dashboards/widgets/includes/empty_state.html" with icon="view" title="Create your first view" text="Save a search query to run it again in one click." action_url=create_view_url action_label="Create a view" only %}
 {% endif %}
 
 <style>
