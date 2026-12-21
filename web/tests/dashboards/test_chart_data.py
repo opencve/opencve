@@ -100,6 +100,10 @@ def test_clean_period_and_window():
     assert chart_data._clean_period("") == "90d"
     with pytest.raises(ValueError, match="Invalid period"):
         chart_data._clean_period("1y")
+    with pytest.raises(ValueError, match="Invalid period"):
+        chart_data._clean_period("all")
+    assert chart_data._clean_period("all", chart_data.BREAKDOWN_PERIODS) == "all"
+    assert chart_data._clean_period(None, chart_data.BREAKDOWN_PERIODS, "all") == "all"
 
     start, end, previous_start, previous_end = chart_data._window("7d", NOW)
     assert end == NOW
@@ -238,6 +242,18 @@ def test_validate_trend_config_from_form_fields():
 
     with pytest.raises(ValueError, match="at least one series"):
         validate_trend_config({})
+    with pytest.raises(ValueError, match="Invalid period"):
+        validate_trend_config({"series_type": "organization", "period": "all"})
+
+
+def test_validate_breakdown_config_period():
+    """Breakdowns accept every trend period plus All time, and default to All time."""
+    base = {"source_type": "organization", "group_by": "kev"}
+    assert validate_breakdown_config(base)["period"] == "all"
+    for period in ("7d", "15d", "30d", "90d", "365d", "all"):
+        assert validate_breakdown_config({**base, "period": period})["period"] == period
+    with pytest.raises(ValueError, match="Invalid period"):
+        validate_breakdown_config({**base, "period": "2y"})
 
 
 def test_validate_breakdown_config_chart_and_limit():
@@ -305,6 +321,19 @@ def test_matching_query():
         == "project:opencve-app AND created<=7d"
     )
     assert chart_data._matching_query("organization", "Org", "", "7d") is None
+
+
+def test_matching_query_all_time():
+    """All time search links keep the source filter without any date filter."""
+    assert (
+        chart_data._matching_query("view", "My view", "vendor:a OR vendor:b", "all")
+        == "(vendor:a OR vendor:b)"
+    )
+    assert (
+        chart_data._matching_query("project", "opencve-app", "", "all")
+        == "project:opencve-app"
+    )
+    assert chart_data._matching_query("organization", "Org", "", "all") is None
 
 
 # Buckets
@@ -713,3 +742,60 @@ def test_build_breakdown_chart_options(
     assert donut["chart"]["datasets"][0]["colors"] == list(DONUT_PALETTE[:2])
     assert donut["chart"]["legend"] == "top"
     assert donut["multi_match_note"]
+
+
+@pytest.mark.django_db
+def test_build_breakdown_all_time(create_user, create_organization, create_project):
+    """All time counts every CVE of the source, however old, and links without a date."""
+    user = create_user()
+    org = create_organization("chart-breakdown-all", user=user)
+    project = create_project(name="infra", organization=org, vendors=["apache"])
+    _cve(
+        "CVE-2018-5801",
+        datetime(2018, 3, 1, tzinfo=dt_timezone.utc),
+        vendors=["apache"],
+        metrics=_cvss31(9.8),
+    )
+    _cve("CVE-2026-5802", vendors=["apache"], metrics=_cvss31(5.0))
+    _cve("CVE-2026-5803", vendors=["nginx"], metrics=_cvss31(7.5))
+    request = _request(user, org)
+    config = {
+        "source": {"type": "project", "id": str(project.id)},
+        "group_by": "cvss31",
+        "chart": "vertical_bar",
+    }
+
+    with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+        all_time = build_breakdown(request, {**config, "period": "all"})
+        last_year = build_breakdown(request, {**config, "period": "365d"})
+
+    assert all_time["subtitle"] == "infra · All time · CVSS 3.1"
+    assert all_time["chart"]["datasets"][0]["data"] == [1, 0, 1, 0, 0]
+    assert all_time["interval"] is None
+    assert unquote(all_time["links"][0]["url"]).endswith("?q=project:infra")
+    assert last_year["chart"]["datasets"][0]["data"] == [0, 0, 1, 0, 0]
+
+
+@pytest.mark.django_db
+def test_build_breakdown_all_time_empty_states(
+    create_user, create_organization, create_project
+):
+    """All time still reports missing subscriptions and sources without any CVE."""
+    user = create_user()
+    org = create_organization("chart-breakdown-all-empty", user=user)
+    bare = create_project(name="bare", organization=org)
+    quiet = create_project(name="quiet", organization=org, vendors=["missing"])
+    request = _request(user, org)
+
+    def breakdown(project):
+        return build_breakdown(
+            request,
+            {
+                "source": {"type": "project", "id": str(project.id)},
+                "period": "all",
+                "group_by": "kev",
+            },
+        )
+
+    assert breakdown(bare)["empty_message"] == EMPTY_SUBSCRIPTIONS
+    assert breakdown(quiet)["empty_message"] == EMPTY_PERIOD

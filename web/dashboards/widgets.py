@@ -17,7 +17,10 @@ from projects.services.subscriptions import (
 from projects.utils import build_report_listing_summary
 from users.models import User
 from dashboards.chart_data import (
+    ALL_TIME,
     BREAKDOWN_DEFAULT_LEGEND,
+    BREAKDOWN_DEFAULT_PERIOD,
+    BREAKDOWN_PERIODS,
     EMPTY_SUBSCRIPTIONS,
     GROUP_BY,
     GROUP_BY_LABELS,
@@ -690,6 +693,8 @@ BREAKDOWN_EMPTY_CAPTIONS = {
 
 
 def _empty_period_hint(config):
+    if config["period"] == ALL_TIME:
+        return "No CVEs match this source yet."
     return f"Nothing published in the {PERIOD_LABELS[config['period']].lower()}."
 
 
@@ -769,9 +774,9 @@ class CveBreakdownWidget(Widget):
         return self.raw_config if isinstance(self.raw_config, dict) else {}
 
     def _form_period(self):
-        period = self._form_config().get("period") or "90d"
-        if period not in PERIODS:
-            return "90d"
+        period = self._form_config().get("period") or BREAKDOWN_DEFAULT_PERIOD
+        if period not in BREAKDOWN_PERIODS:
+            return BREAKDOWN_DEFAULT_PERIOD
         return period
 
     def config(self):
@@ -795,7 +800,8 @@ class CveBreakdownWidget(Widget):
             source_choices=SOURCE_CHOICES,
             source=source_form_values(raw),
             period_choices=[
-                {"value": item, "label": PERIOD_LABELS[item]} for item in PERIODS
+                {"value": item, "label": PERIOD_LABELS[item]}
+                for item in BREAKDOWN_PERIODS
             ],
             selected_period=period,
             group_choices=[
