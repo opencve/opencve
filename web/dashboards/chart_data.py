@@ -36,6 +36,11 @@ SOURCE_CHOICES = (
 )
 
 PERIODS = ("7d", "15d", "30d", "90d", "365d")
+ALL_TIME = "all"
+# Only breakdowns accept all time: a trend has no window to bucket or compare.
+BREAKDOWN_PERIODS = (*PERIODS, ALL_TIME)
+TREND_DEFAULT_PERIOD = "90d"
+BREAKDOWN_DEFAULT_PERIOD = ALL_TIME
 PERIOD_DELTAS = {
     "7d": timedelta(days=7),
     "15d": timedelta(days=15),
@@ -56,6 +61,7 @@ PERIOD_LABELS = {
     "30d": "Last 30 days",
     "90d": "Last 90 days",
     "365d": "Last 12 months",
+    ALL_TIME: "All time",
 }
 INTERVAL_HINTS = {
     "day": "Grouped by day",
@@ -177,10 +183,10 @@ def _as_bool(value):
     return value in (True, 1, "1", "true", "True", "on")
 
 
-def _clean_period(value):
-    """Validate the period, defaulting to 90 days when it is missing."""
-    period = value or "90d"
-    if period not in PERIODS:
+def _clean_period(value, choices=PERIODS, default=TREND_DEFAULT_PERIOD):
+    """Validate the period, using the widget default when it is missing."""
+    period = value or default
+    if period not in choices:
         raise ValueError(f"Invalid period ({period})")
     return period
 
@@ -369,7 +375,9 @@ def normalize_source(config):
 def validate_breakdown_config(config):
     """Check the breakdown config shape and return the cleaned config to store."""
     source = normalize_source(config)
-    period = _clean_period(config.get("period"))
+    period = _clean_period(
+        config.get("period"), BREAKDOWN_PERIODS, BREAKDOWN_DEFAULT_PERIOD
+    )
     group_by = config.get("group_by") or ""
     if group_by not in GROUP_BY:
         raise ValueError(f"Invalid group by ({group_by})")
@@ -397,12 +405,15 @@ def validate_breakdown_config(config):
 
 def _matching_query(source_type, label, query, period):
     """CVE search query behind "View matching CVEs", or None for organization."""
-    created = f"created<={period}"
     if source_type == "view":
-        return f"({query}) AND {created}"
-    if source_type == "project":
-        return f"project:{label} AND {created}"
-    return None
+        base = f"({query})"
+    elif source_type == "project":
+        base = f"project:{label}"
+    else:
+        return None
+    if period == ALL_TIME:
+        return base
+    return f"{base} AND created<={period}"
 
 
 def _search_url(query):
@@ -757,14 +768,16 @@ def build_breakdown(request, config, now=None):
     """Build the CVE breakdown payload: subtitle, chart data, links or an empty message."""
     cleaned = validate_breakdown_config(config)
     period = cleaned["period"]
-    start, end, _previous_start, _previous_end = _window(period, now)
     source = resolve_source(request, cleaned["source"], period)
     group_label = GROUP_BY_LABELS[cleaned["group_by"]]
     subtitle = f"{source.label} · {PERIOD_LABELS[period]} · {group_label}"
     if source.no_subscriptions or source.queryset is None:
         return _empty_payload(EMPTY_SUBSCRIPTIONS, subtitle)
 
-    queryset = source.queryset.filter(created_at__gte=start, created_at__lt=end)
+    queryset = source.queryset
+    if period != ALL_TIME:
+        start, end, _previous_start, _previous_end = _window(period, now)
+        queryset = queryset.filter(created_at__gte=start, created_at__lt=end)
     if not queryset.exists():
         return _empty_payload(EMPTY_PERIOD, subtitle)
 
@@ -786,7 +799,7 @@ def build_breakdown(request, config, now=None):
     return {
         "empty_message": None,
         "subtitle": subtitle,
-        "interval": period_interval(period),
+        "interval": PERIOD_INTERVALS.get(period),
         "chart": {
             "chart": chart,
             "labels": labels,

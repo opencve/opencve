@@ -18,7 +18,7 @@ SEVERITY_CONFIG = {
     "chart": "vertical_bar",
     "limit": 5,
     "legend": "right",
-    "period": "90d",
+    "period": "all",
     "source": {"type": "organization"},
     "group_by": "severity_highest",
 }
@@ -26,7 +26,7 @@ KEV_CONFIG = {
     "chart": "donut",
     "limit": 5,
     "legend": "auto",
-    "period": "90d",
+    "period": "all",
     "source": {"type": "organization"},
     "group_by": "kev",
 }
@@ -34,7 +34,7 @@ PRODUCT_CONFIG = {
     "chart": "horizontal_bar",
     "limit": 10,
     "legend": "right",
-    "period": "90d",
+    "period": "all",
     "source": {"type": "organization"},
     "group_by": "product",
 }
@@ -127,6 +127,14 @@ def test_dashboard_get_default_config_with_project(
         (7, 3, 5, 5),
         (0, 8, 12, 4),
     ]
+    assert [w["title"] for w in default_config["widgets"]] == [
+        "CVE Publication Trend",
+        "CVEs by Severity",
+        "CVEs in KEV",
+        "Project CVEs",
+        "CVEs by Product",
+        "CVEs by Assignment",
+    ]
 
 
 @pytest.mark.django_db
@@ -168,6 +176,13 @@ def test_dashboard_get_default_config_without_project(
         (9, 0, 3, 3),
         (0, 3, 12, 5),
         (0, 8, 12, 4),
+    ]
+    assert [w["title"] for w in default_config["widgets"]] == [
+        "CVE Publication Trend",
+        "CVEs by Severity",
+        "CVEs in KEV",
+        "CVEs by Product",
+        "CVEs by Assignment",
     ]
 
 

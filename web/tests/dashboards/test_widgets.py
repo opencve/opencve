@@ -2701,6 +2701,58 @@ def test_cve_chart_widgets_config_legend(create_user, create_organization):
 
 
 @pytest.mark.django_db
+def test_cve_chart_widgets_config_period_choices(create_user, create_organization):
+    """Only the breakdown form offers All time, last in the list and selected by default."""
+    user = create_user()
+    org = create_organization("period-org", user=user)
+    request = _request(user, org)
+
+    def form_context(widget, raw_config):
+        widget.raw_config = raw_config
+        with patch("dashboards.widgets.render_to_string") as mock_render:
+            widget.config()
+        return mock_render.call_args[0][1]
+
+    trend = _trend_widget(request)
+    breakdown = _breakdown_widget(request)
+    trend_choices = form_context(trend, {})["period_choices"]
+    breakdown_choices = form_context(breakdown, {})["period_choices"]
+    assert [item["value"] for item in trend_choices] == [
+        "7d",
+        "15d",
+        "30d",
+        "90d",
+        "365d",
+    ]
+    assert breakdown_choices[-1] == {"value": "all", "label": "All time"}
+    assert form_context(breakdown, {})["selected_period"] == "all"
+    assert form_context(breakdown, {"period": "2y"})["selected_period"] == "all"
+    assert form_context(breakdown, {"period": "30d"})["selected_period"] == "30d"
+    assert form_context(trend, {})["selected_period"] == "90d"
+    assert form_context(trend, {"period": "all"})["selected_period"] == "90d"
+
+
+@pytest.mark.django_db
+def test_cve_chart_widgets_validate_all_time(
+    create_user, create_organization, create_project
+):
+    """Breakdowns accept the All time period, trends refuse it."""
+    user = create_user()
+    org = create_organization("all-time-org", user=user)
+    create_project(name="infra", organization=org, vendors=["apache"])
+    request = _request(user, org)
+
+    cleaned = _breakdown_widget(request).validate_config(
+        {"source": {"type": "organization"}, "period": "all", "group_by": "kev"}
+    )
+    assert cleaned["period"] == "all"
+    with pytest.raises(ValueError, match="Invalid period"):
+        _trend_widget(request).validate_config(
+            {"series": [{"type": "organization"}], "period": "all"}
+        )
+
+
+@pytest.mark.django_db
 def test_cve_trend_buckets_and_previous_period(
     create_user, create_organization, create_project
 ):
@@ -3045,6 +3097,49 @@ def test_chart_widgets_display_without_cves_in_period(
     assert "No subscriptions yet" not in html
     assert "widget-empty-state-link" not in html
     assert "data-cve-chart" not in html
+
+
+ALL_TIME_BREAKDOWN = {
+    "source": {"type": "organization"},
+    "period": "all",
+    "group_by": "kev",
+    "chart": "donut",
+}
+
+
+@pytest.mark.django_db
+def test_breakdown_widget_all_time_display_without_cves(
+    create_user, create_organization, create_project
+):
+    """An All time breakdown without any matching CVE does not mention a period."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+    create_project(name="project1", organization=org, vendors=["linux"])
+
+    html = _widget(CveBreakdownWidget, user, org, ALL_TIME_BREAKDOWN).index()
+
+    assert "No matching CVEs" in html
+    assert "No CVEs match this source yet." in html
+    assert "Nothing published" not in html
+    assert "data-cve-chart" not in html
+
+
+@pytest.mark.django_db
+def test_breakdown_widget_all_time_display_with_old_cves(
+    create_user, create_organization, create_project
+):
+    """An All time breakdown draws CVEs published long before the last 12 months."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+    create_project(name="project1", organization=org, vendors=["linux"])
+    _cve("CVE-2019-5001", datetime(2019, 1, 10, tzinfo=dt_timezone.utc), ["linux"])
+
+    with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+        html = _widget(CveBreakdownWidget, user, org, ALL_TIME_BREAKDOWN).index()
+
+    assert "data-cve-chart" in html
+    assert "Organization subscriptions · All time · KEV" in html
+    assert "widget-empty-state" not in html
 
 
 @pytest.mark.django_db
