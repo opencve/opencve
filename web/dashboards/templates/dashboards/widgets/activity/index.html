@@ -13,7 +13,7 @@
 </style>
 
 {% if not changes %}
-<p class="alert alert-info">No activity.</p>
+{% include "dashboards/widgets/includes/empty_state.html" with icon="activity" title="No activity yet" text="New and updated CVEs will appear here." only %}
 {% else %}
 <ul class="timeline timeline-inverse">
     {% for change in changes %}

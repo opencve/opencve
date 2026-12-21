@@ -3,9 +3,6 @@
     <span class="label label-tag" style="background-color: {{ tag.color }};">{{ tag.name }}</span>
 </a>
 {% empty %}
-<p class="alert alert-info">
-    You don’t have any tags yet.
-    <br />
-    Create one by <a href="{% url 'create_tag' %}">clicking here</a> to better organize and filter your CVEs.
-</p>
+{% url 'create_tag' as create_tag_url %}
+{% include "dashboards/widgets/includes/empty_state.html" with icon="tag" title="Create your first tag" text="Tags help you organize and filter your CVEs." action_url=create_tag_url action_label="Create a tag" only %}
 {% endfor %}

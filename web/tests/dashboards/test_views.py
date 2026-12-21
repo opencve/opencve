@@ -956,7 +956,7 @@ def test_base_widget_data_view_render_widget(
     assert response.status_code == 200
     json_data = json.loads(response.content)
     assert "html" in json_data
-    assert "You don’t have any tags" in json_data["html"]
+    assert "Create your first tag" in json_data["html"]
     assert "config" not in json_data
 
     # Valid widget with config
@@ -1143,7 +1143,7 @@ def test_load_widget_data_view_multiple_members_owner_dashboard(
         reverse("load_widget_data", kwargs={"widget_id": owner_widget_id})
     )
     assert response_owner.status_code == 200
-    assert "You don’t have any tags" in response_owner.json()["html"]
+    assert "Create your first tag" in response_owner.json()["html"]
 
 
 @override_settings(ENABLE_ONBOARDING=False)
@@ -1376,3 +1376,25 @@ def test_dashboard_view_with_organization_still_renders_index(
     assert response.status_code == 200
     assert response.template_name == ["dashboards/index.html"]
     assert Dashboard.objects.filter(user=user).count() == 1
+
+
+@override_settings(ENABLE_ONBOARDING=False)
+@pytest.mark.django_db
+def test_dashboard_view_welcome_banner(
+    auth_client, create_user, create_organization, create_project
+):
+    """The welcome banner is displayed until the organization has a subscription."""
+    user = create_user()
+    organization = create_organization(name="org1", user=user)
+    project = create_project(name="project1", organization=organization)
+    client = auth_client(user)
+
+    response = client.get(reverse("home"))
+    assert response.context["show_welcome_banner"] is True
+    assert b"Start monitoring your technologies" in response.content
+
+    project.subscriptions = {"vendors": ["fortinet"], "products": []}
+    project.save()
+    response = client.get(reverse("home"))
+    assert response.context["show_welcome_banner"] is False
+    assert b"Start monitoring your technologies" not in response.content
