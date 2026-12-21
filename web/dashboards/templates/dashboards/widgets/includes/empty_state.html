@@ -1,0 +1,7 @@
+<div class="widget-empty-state widget-empty-state-muted">
+    <span class="widget-empty-state-glyph">{% include "dashboards/widgets/includes/empty_state_icon.html" %}</span>
+    {% if caption %}<p class="widget-empty-state-caption">{{ caption }}</p>{% endif %}
+    <p class="widget-empty-state-message">{{ title }}</p>
+    {% if text %}<p class="widget-empty-state-hint">{{ text }}</p>{% endif %}
+    {% if action_url %}<a class="widget-empty-state-link" href="{{ action_url }}">{{ action_label }}</a>{% endif %}
+</div>

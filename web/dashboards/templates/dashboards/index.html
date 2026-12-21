@@ -23,6 +23,24 @@
         <div class="col-md-12 nav-tabs-custom nav-tabs-profile opencve-dashboard-tabs" id="dashboard-tabs-container"></div>
         {{ dashboards_data|json_script:"dashboards-data" }}
 
+        {% if show_welcome_banner %}
+        <div class="col-md-12">
+            <div class="dashboard-welcome-banner">
+                <div class="dashboard-welcome-banner-icon">
+                    {% include "dashboards/widgets/includes/empty_state_icon.html" with icon="radar" size=28 only %}
+                </div>
+                <div class="dashboard-welcome-banner-content">
+                    <h3 class="dashboard-welcome-banner-title">Start monitoring your technologies</h3>
+                    <p class="dashboard-welcome-banner-text">Add the vendors and products you use to populate your dashboard with relevant vulnerabilities.</p>
+                </div>
+                <div class="dashboard-welcome-banner-actions">
+                    <a href="{% url 'cves' %}" class="dashboard-welcome-banner-link">Explore all CVEs &rarr;</a>
+                    <a href="{% url 'vendors' %}" class="btn btn-primary btn-primary-outline"><i class="fa fa-plus"></i> Add subscriptions</a>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
         <div class="col-md-12">
             <div class="grid-stack"></div>
         </div>

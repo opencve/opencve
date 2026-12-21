@@ -5689,6 +5689,109 @@ a.cve-history-show-older:focus {
   padding: 8px 24px;
 }
 
+.widget-empty-state-muted {
+  padding: 16px;
+}
+
+.widget-empty-state-glyph {
+  color: #c3bedf;
+  display: block;
+  line-height: 0;
+  margin-bottom: 12px;
+}
+
+.widget-empty-state-caption {
+  color: #8a8f98;
+  font-size: 14px;
+  margin: 0 0 4px;
+}
+
+.widget-empty-state-message {
+  color: #5f6670;
+  font-size: 16px;
+  margin: 0;
+}
+
+.widget-empty-state-hint {
+  color: #9aa0a8;
+  font-size: 13px;
+  margin: 4px 0 0;
+}
+
+.widget-empty-state-link {
+  color: #5648d8;
+  font-size: 13px;
+  font-weight: 500;
+  margin-top: 10px;
+}
+
+.widget-empty-state-link:hover,
+.widget-empty-state-link:focus {
+  color: #090031;
+}
+
+/* Welcome banner shown above the widgets until the first subscription.
+   The side margins match the 10px inset gridstack applies to the widgets. */
+.dashboard-welcome-banner {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #e5e5e9;
+  border-radius: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 0 10px 10px;
+  padding: 18px 20px;
+}
+
+.dashboard-welcome-banner-content {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.dashboard-welcome-banner-icon {
+  align-items: center;
+  background-color: #f1effc;
+  border-radius: 50%;
+  color: #5648d8;
+  display: flex;
+  flex-shrink: 0;
+  height: 56px;
+  justify-content: center;
+  width: 56px;
+}
+
+.dashboard-welcome-banner-title {
+  color: #222;
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+
+.dashboard-welcome-banner-text {
+  color: #6b7280;
+  font-size: 14px;
+  margin: 0;
+}
+
+.dashboard-welcome-banner-actions {
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  gap: 18px;
+  margin-left: auto;
+}
+
+.dashboard-welcome-banner-actions .btn {
+  font-weight: 600;
+  padding: 8px 18px;
+}
+
+.dashboard-welcome-banner-link {
+  color: #5648d8;
+  font-weight: 500;
+}
+
 .cve-chart-subtitle,
 [data-cve-chart] ~ p {
   flex: 0 0 auto;

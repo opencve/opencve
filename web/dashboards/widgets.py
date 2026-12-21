@@ -18,6 +18,7 @@ from projects.utils import build_report_listing_summary
 from users.models import User
 from dashboards.chart_data import (
     BREAKDOWN_DEFAULT_LEGEND,
+    EMPTY_SUBSCRIPTIONS,
     GROUP_BY,
     GROUP_BY_LABELS,
     INTERVAL_HINTS,
@@ -41,6 +42,22 @@ from dashboards.chart_data import (
     validate_trend_config,
     resolve_source,
 )
+
+
+def _explore_project_cves_url(request, project_id=""):
+    """Vulnerabilities page of the only matching project, or the projects list."""
+    organization = request.current_organization
+    projects = accessible_projects(request.user, organization).filter(active=True)
+    if project_id:
+        projects = projects.filter(id=project_id)
+
+    names = list(projects.values_list("name", flat=True)[:2])
+    if len(names) == 1:
+        return reverse(
+            "project_vulnerabilities",
+            kwargs={"org_name": organization.name, "project_name": names[0]},
+        )
+    return reverse("list_projects", kwargs={"org_name": organization.name})
 
 
 def list_widgets():
@@ -300,7 +317,7 @@ class ProjectCvesWidget(Widget):
 
         vendors = project.subscriptions["vendors"] + project.subscriptions["products"]
         if not vendors:
-            return self.render_index(project=project, cves=[])
+            return self.render_index(project=project, cves=[], no_subscriptions=True)
 
         cves = (
             Cve.objects.order_by("-updated_at")
@@ -438,7 +455,8 @@ class MyAssignedCvesWidget(Widget):
             .select_related("cve", "project", "assignee")
             .order_by("-cve__updated_at")[:20]
         )
-        return self.render_index(trackers=trackers)
+        explore_url = None if trackers else _explore_project_cves_url(self.request)
+        return self.render_index(trackers=trackers, explore_url=explore_url)
 
 
 class AssignmentCvesWidget(Widget):
@@ -644,26 +662,35 @@ class AssignmentCvesWidget(Widget):
 
         return self._render_trackers(trackers)
 
-    def _get_explore_url(self):
-        organization = self.request.current_organization
-        projects = accessible_projects(self.request.user, organization).filter(
-            active=True
-        )
-        project_id = self.configuration.get("project_id", "")
-        if project_id:
-            projects = projects.filter(id=project_id)
-
-        names = list(projects.values_list("name", flat=True)[:2])
-        if len(names) == 1:
-            return reverse(
-                "project_vulnerabilities",
-                kwargs={"org_name": organization.name, "project_name": names[0]},
-            )
-        return reverse("list_projects", kwargs={"org_name": organization.name})
-
     def _render_trackers(self, trackers):
-        explore_url = None if trackers else self._get_explore_url()
+        explore_url = (
+            None
+            if trackers
+            else _explore_project_cves_url(
+                self.request, self.configuration.get("project_id", "")
+            )
+        )
         return self.render_index(trackers=trackers, explore_url=explore_url)
+
+
+BREAKDOWN_EMPTY_ICONS = {
+    "donut": "pie",
+    "vertical_bar": "bar",
+    "horizontal_bar": "ranking",
+}
+BREAKDOWN_EMPTY_CAPTIONS = {
+    "severity_highest": "Severity distribution",
+    "cvss31": "Severity distribution",
+    "cvss40": "Severity distribution",
+    "kev": "KEV distribution",
+    "vendor": "Top vendors",
+    "product": "Top products",
+    "cwe": "Top weaknesses",
+}
+
+
+def _empty_period_hint(config):
+    return f"Nothing published in the {PERIOD_LABELS[config['period']].lower()}."
 
 
 def _legend_choices():
@@ -714,6 +741,10 @@ class CveTrendWidget(Widget):
         payload = build_trend(self.request, self.configuration)
         return self.render_index(
             empty_message=payload["empty_message"],
+            no_subscriptions=payload["empty_message"] == EMPTY_SUBSCRIPTIONS,
+            empty_icon="trend",
+            empty_caption="Vulnerability trends",
+            empty_hint=_empty_period_hint(self.configuration),
             subtitle=payload["subtitle"],
             chart_json=chart_json(payload["chart"]),
             links=payload["links"],
@@ -782,6 +813,10 @@ class CveBreakdownWidget(Widget):
         payload = build_breakdown(self.request, self.configuration)
         return self.render_index(
             empty_message=payload["empty_message"],
+            no_subscriptions=payload["empty_message"] == EMPTY_SUBSCRIPTIONS,
+            empty_icon=BREAKDOWN_EMPTY_ICONS[self.configuration["chart"]],
+            empty_caption=BREAKDOWN_EMPTY_CAPTIONS[self.configuration["group_by"]],
+            empty_hint=_empty_period_hint(self.configuration),
             subtitle=payload["subtitle"],
             chart_json=chart_json(payload["chart"]),
             links=payload["links"],

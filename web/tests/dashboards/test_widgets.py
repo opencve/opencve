@@ -1,5 +1,6 @@
 import re
 import uuid
+from types import SimpleNamespace
 from urllib.parse import unquote
 from unittest.mock import patch, MagicMock
 from datetime import date, datetime, timezone as dt_timezone
@@ -8,7 +9,7 @@ import pytest
 from django.utils import timezone
 from changes.models import Change, Report
 from organizations.models import Membership
-from projects.models import Automation, CveTracker
+from projects.models import Automation, CveTracker, Project
 from users.models import UserTag
 
 from cves.models import Cve
@@ -1001,6 +1002,7 @@ def test_project_cves_widget_index(
         "title": "CVEs for Project No Subs",
         "config": widget_no_subs.configuration,
         "request": mock_request,
+        "no_subscriptions": True,
     }
     assert actual_project_ns == project_no_subs
     assert list(actual_cves_ns) == []
@@ -1627,6 +1629,7 @@ def test_my_assigned_cves_widget_index(
         "title": "My Assigned CVEs",
         "config": {},
         "request": mock_request,
+        "explore_url": None,
     }
 
     # Verify only trackers for CVEs assigned to user1 in org1 are returned
@@ -2975,3 +2978,332 @@ def test_cve_breakdown_empty_subscriptions_skip_catalog(
             },
         )
     assert quiet["empty_message"] == EMPTY_PERIOD
+
+
+def _widget(widget_class, user, organization, config=None):
+    """Build a widget of the given class with a request usable by templates."""
+    return widget_class(
+        SimpleNamespace(user=user, current_organization=organization),
+        {
+            "id": WIDGET_ID,
+            "type": widget_class.id,
+            "title": widget_class.name,
+            "config": config or {},
+        },
+    )
+
+
+CHART_WIDGETS = [
+    (CveTrendWidget, {"series": [{"type": "organization"}], "period": "30d"}),
+    (
+        CveBreakdownWidget,
+        {
+            "source": {"type": "organization"},
+            "period": "30d",
+            "group_by": "kev",
+            "chart": "donut",
+        },
+    ),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("widget_class,config", CHART_WIDGETS)
+def test_chart_widgets_display_without_subscriptions(
+    create_user, create_organization, widget_class, config
+):
+    """Without subscriptions, charts invite the user to add some instead of drawing."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+
+    with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+        html = _widget(widget_class, user, org, config).index()
+
+    assert "No subscriptions yet" in html
+    assert 'href="/vendors/"' in html
+    assert "No matching CVEs" not in html
+    assert "data-cve-chart" not in html
+    assert "cve-chart-subtitle" not in html
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("widget_class,config", CHART_WIDGETS)
+def test_chart_widgets_display_without_cves_in_period(
+    create_user, create_organization, create_project, widget_class, config
+):
+    """With subscriptions but no CVE in the period, charts say so without a link."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+    create_project(name="project1", organization=org, vendors=["linux"])
+    _cve("CVE-2026-5001", datetime(2025, 1, 10, tzinfo=dt_timezone.utc), ["linux"])
+
+    with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+        html = _widget(widget_class, user, org, config).index()
+
+    assert "No matching CVEs" in html
+    assert "Nothing published in the last 30 days." in html
+    assert "No subscriptions yet" not in html
+    assert "widget-empty-state-link" not in html
+    assert "data-cve-chart" not in html
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("widget_class,config", CHART_WIDGETS)
+def test_chart_widgets_display_with_cves(
+    create_user, create_organization, create_project, widget_class, config
+):
+    """With CVEs in the period, charts are drawn without any empty state."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+    create_project(name="project1", organization=org, vendors=["linux"])
+    _cve("CVE-2026-5002", datetime(2026, 6, 10, tzinfo=dt_timezone.utc), ["linux"])
+
+    with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+        html = _widget(widget_class, user, org, config).index()
+
+    assert "data-cve-chart" in html
+    assert "cve-chart-subtitle" in html
+    assert "widget-empty-state" not in html
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "widget_class,config,caption",
+    [
+        (
+            CveTrendWidget,
+            {"series": [{"type": "organization"}]},
+            "Vulnerability trends",
+        ),
+        *[
+            (
+                CveBreakdownWidget,
+                {"source": {"type": "organization"}, "group_by": group_by},
+                caption,
+            )
+            for group_by, caption in [
+                ("severity_highest", "Severity distribution"),
+                ("cvss31", "Severity distribution"),
+                ("cvss40", "Severity distribution"),
+                ("kev", "KEV distribution"),
+                ("vendor", "Top vendors"),
+                ("product", "Top products"),
+                ("cwe", "Top weaknesses"),
+            ]
+        ],
+    ],
+)
+def test_chart_widgets_empty_state_caption(
+    create_user, create_organization, widget_class, config, caption
+):
+    """The empty state of a chart names what the chart shows."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+
+    with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+        html = _widget(widget_class, user, org, config).index()
+
+    assert f'<p class="widget-empty-state-caption">{caption}</p>' in html
+
+
+@pytest.mark.django_db
+def test_project_cves_widget_display_without_subscriptions(
+    create_user, create_organization, create_project
+):
+    """A project without subscriptions invites the user to add some."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+    project = create_project(name="project1", organization=org)
+
+    html = _widget(
+        ProjectCvesWidget, user, org, {"project_id": str(project.id)}
+    ).index()
+
+    assert "No subscriptions yet" in html
+    assert 'href="/vendors/"' in html
+    assert "No matching CVEs" not in html
+    assert "<table" not in html
+
+
+@pytest.mark.django_db
+def test_project_cves_widget_display_without_cves(
+    create_user, create_organization, create_project
+):
+    """A project whose subscriptions match no CVE says so without a link."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+    project = create_project(name="project1", organization=org, vendors=["linux"])
+
+    html = _widget(
+        ProjectCvesWidget, user, org, {"project_id": str(project.id)}
+    ).index()
+
+    assert "No matching CVEs" in html
+    assert "No subscriptions yet" not in html
+    assert "widget-empty-state-link" not in html
+    assert "<table" not in html
+
+
+@pytest.mark.django_db
+def test_project_cves_widget_display_with_cves(
+    create_user, create_organization, create_project
+):
+    """A project with matching CVEs lists them without any empty state."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+    project = create_project(name="project1", organization=org, vendors=["linux"])
+    _cve("CVE-2026-5003", NOW, ["linux"])
+
+    html = _widget(
+        ProjectCvesWidget, user, org, {"project_id": str(project.id)}
+    ).index()
+
+    assert "CVE-2026-5003" in html
+    assert "View All CVEs" in html
+    assert "widget-empty-state" not in html
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("with_cves", [False, True])
+def test_view_cves_widget_display(
+    create_user, create_organization, create_view, with_cves
+):
+    """A view lists its CVEs, or shows an empty state when its query matches none."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+    view = create_view(name="Linux", query="vendor:linux", organization=org)
+    if with_cves:
+        _cve("CVE-2026-5004", NOW, ["linux"])
+
+    html = _widget(ViewCvesWidget, user, org, {"view_id": str(view.id)}).index()
+
+    if with_cves:
+        assert "CVE-2026-5004" in html
+        assert "View All CVEs" in html
+        assert "widget-empty-state" not in html
+    else:
+        assert "No matching CVEs" in html
+        assert "View All CVEs" not in html
+        assert "<table" not in html
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("with_trackers", [False, True])
+def test_my_assigned_cves_widget_display(
+    create_user, create_organization, create_project, with_trackers
+):
+    """Assigned CVEs are listed, otherwise the widget invites to start tracking."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+    project = create_project(name="project1", organization=org)
+    if with_trackers:
+        cve = _cve("CVE-2026-5005", NOW)
+        _align_project_subscriptions_with_cves(project, cve)
+        CveTracker.update_tracker(project=project, cve=cve, assignee=user)
+
+    html = _widget(MyAssignedCvesWidget, user, org).index()
+
+    if with_trackers:
+        assert "CVE-2026-5005" in html
+        assert "Start tracking your vulnerabilities" not in html
+    else:
+        assert "Start tracking your vulnerabilities" in html
+        assert 'href="/org/org1/projects/project1/vulnerabilities"' in html
+        assert "<table" not in html
+
+
+@pytest.mark.django_db
+def test_last_reports_widget_display(
+    create_user, create_organization, create_project, create_automation
+):
+    """Reports are listed, otherwise the empty state depends on the automation filter."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+    project = create_project(name="project1", organization=org)
+    automation = create_automation(
+        "weekly", project, trigger_type=Automation.TRIGGER_REPORT
+    )
+    no_filter = "Reports are generated by the report automations of your projects."
+    with_filter = "The selected automations have not generated any report yet."
+
+    html = _widget(LastReportsWidget, user, org).index()
+    assert "No reports yet" in html
+    assert no_filter in html
+    assert with_filter not in html
+
+    filtered = {"automation_ids": [str(automation.id)]}
+    html = _widget(LastReportsWidget, user, org, filtered).index()
+    assert "No reports yet" in html
+    assert with_filter in html
+    assert no_filter not in html
+
+    Report.objects.create(project=project, day=date(2026, 6, 15), automation=automation)
+    for config in (None, filtered):
+        html = _widget(LastReportsWidget, user, org, config).index()
+        assert "<table" in html
+        assert "widget-empty-state" not in html
+
+
+def _create_list_widget_item(widget_class, user, organization, create_view):
+    """Create the object a list widget displays, returning the text it renders."""
+    if widget_class is TagsWidget:
+        UserTag.objects.create(name="critical-tag", user=user)
+        return "critical-tag"
+    if widget_class is ViewsWidget:
+        create_view(name="Linux view", query="vendor:linux", organization=organization)
+        return "Linux view"
+    if widget_class is ProjectsWidget:
+        Project.objects.create(name="project1", organization=organization)
+        return "project1"
+    Change.objects.create(
+        cve=_cve("CVE-2026-5006", NOW),
+        path="2026/CVE-2026-5006.json",
+        commit="a" * 40,
+        types=["created"],
+    )
+    return "CVE-2026-5006"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "widget_class,title,action_url",
+    [
+        (TagsWidget, "Create your first tag", "/settings/tags/add"),
+        (ViewsWidget, "Create your first view", "/org/org1/views/add/"),
+        (ProjectsWidget, "Create your first project", "/org/org1/projects/add"),
+        (ActivityWidget, "No activity yet", None),
+    ],
+)
+@pytest.mark.parametrize("with_items", [False, True])
+def test_list_widgets_display(
+    create_user,
+    create_organization,
+    create_view,
+    widget_class,
+    title,
+    action_url,
+    with_items,
+):
+    """List widgets show their items, otherwise an empty state with their next step."""
+    user = create_user()
+    org = create_organization("org1", user=user)
+    item = (
+        _create_list_widget_item(widget_class, user, org, create_view)
+        if with_items
+        else None
+    )
+
+    html = _widget(widget_class, user, org).index()
+
+    if with_items:
+        assert item in html
+        assert "widget-empty-state" not in html
+        return
+
+    assert "widget-empty-state-muted" in html
+    assert title in html
+    assert "alert-info" not in html
+    if action_url:
+        assert f'href="{action_url}"' in html
+    else:
+        assert "widget-empty-state-link" not in html

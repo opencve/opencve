@@ -1,7 +1,12 @@
-<p class="text-muted cve-chart-subtitle">{{ subtitle }}</p>
 {% if empty_message %}
-<p>{{ empty_message }}</p>
+{% if no_subscriptions %}
+{% url 'vendors' as vendors_url %}
+{% include "dashboards/widgets/includes/empty_state.html" with icon=empty_icon caption=empty_caption title="No subscriptions yet" action_url=vendors_url action_label="Add subscriptions" only %}
 {% else %}
+{% include "dashboards/widgets/includes/empty_state.html" with icon=empty_icon caption=empty_caption title="No matching CVEs" text=empty_hint only %}
+{% endif %}
+{% else %}
+<p class="text-muted cve-chart-subtitle">{{ subtitle }}</p>
 <div class="cve-chart-widget" data-cve-chart>
     <div class="cve-chart-canvas-wrap">
         <canvas></canvas>
