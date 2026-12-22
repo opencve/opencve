@@ -220,7 +220,12 @@ def test_create_alert_without_triggers_returns_400(
                 "trigger_type": Automation.TRIGGER_ALERT,
                 "configuration": {
                     "conditions": {"operator": "OR", "children": []},
-                    "actions": [{"type": "send_notification", "value": "notif-1"}],
+                    "actions": [
+                        {
+                            "type": "send_notification",
+                            "value": "00000000-0000-0000-0000-000000000001",
+                        }
+                    ],
                 },
             }
         ),
@@ -299,6 +304,40 @@ def test_create_null_cvss_threshold_returns_400(
 
     assert response.status_code == 400
     assert "numeric score" in str(response.json()["error"]["details"])
+
+
+@pytest.mark.django_db
+def test_create_wrapped_epss_threshold_returns_400(
+    client, api_context, write_token, create_project
+):
+    """Create automation with an epss_gte score wrapped in an object returns 400."""
+    _user, organization, _create_token = api_context
+    create_project(name="prod", organization=organization)
+
+    response = client.post(
+        automation_list_url(),
+        data=json.dumps(
+            {
+                "name": "ocve-urgent",
+                "trigger_type": Automation.TRIGGER_ALERT,
+                "configuration": {
+                    **MINIMAL_ALERT_CONFIGURATION,
+                    "conditions": {
+                        "operator": "OR",
+                        "children": [
+                            {"type": "epss_gte", "value": {"value": 0.5}},
+                        ],
+                    },
+                },
+            }
+        ),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert response.status_code == 400
+    assert "not an object" in str(response.json()["error"]["details"])
+    assert not Automation.objects.filter(name="ocve-urgent").exists()
 
 
 @pytest.mark.django_db

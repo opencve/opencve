@@ -3990,7 +3990,12 @@ def test_automation_create_view_creates_alert(
     config = {
         "triggers": ["cve_enters_project"],
         "conditions": {"operator": "OR", "children": []},
-        "actions": [{"type": "send_notification", "value": "notif-1"}],
+        "actions": [
+            {
+                "type": "send_notification",
+                "value": "00000000-0000-0000-0000-000000000001",
+            }
+        ],
     }
     response = client.post(
         reverse(
@@ -4032,7 +4037,12 @@ def test_automation_create_view_rejects_alert_without_trigger(
 
     config = {
         "conditions": {"operator": "OR", "children": []},
-        "actions": [{"type": "send_notification", "value": "notif-1"}],
+        "actions": [
+            {
+                "type": "send_notification",
+                "value": "00000000-0000-0000-0000-000000000001",
+            }
+        ],
     }
     client = auth_client(user)
     response = client.post(
@@ -4117,7 +4127,9 @@ def test_automation_create_view_context_trigger_type(
 MINIMAL_ALERT_CONFIGURATION = {
     "triggers": ["cve_enters_project"],
     "conditions": {"operator": "OR", "children": []},
-    "actions": [{"type": "send_notification", "value": "notif-1"}],
+    "actions": [
+        {"type": "send_notification", "value": "00000000-0000-0000-0000-000000000001"}
+    ],
 }
 
 
@@ -4420,7 +4432,12 @@ def test_automation_configuration_view_update_config(
             "operator": "OR",
             "children": [{"type": "kev_present", "value": True}],
         },
-        "actions": [{"type": "send_notification", "value": "test"}],
+        "actions": [
+            {
+                "type": "send_notification",
+                "value": "00000000-0000-0000-0000-000000000001",
+            }
+        ],
     }
     client = auth_client(user)
     response = client.post(
