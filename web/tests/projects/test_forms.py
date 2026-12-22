@@ -874,7 +874,9 @@ def test_cve_tracker_filter_form_status_rejects_invalid_multiple_value():
 MINIMAL_ALERT_CONFIGURATION = {
     "triggers": ["cve_enters_project"],
     "conditions": {"operator": "OR", "children": []},
-    "actions": [{"type": "send_notification", "value": "notif-1"}],
+    "actions": [
+        {"type": "send_notification", "value": "00000000-0000-0000-0000-000000000001"}
+    ],
 }
 
 
@@ -1344,7 +1346,8 @@ def test_automation_form_save_sets_project(create_organization, create_project):
     org = create_organization(name="my-orga")
     project = create_project(name="my-project", organization=org)
 
-    config = {**MINIMAL_ALERT_CONFIGURATION, "actions": ["foo"]}
+    actions = [{"type": "change_status", "value": "to_evaluate"}]
+    config = {**MINIMAL_ALERT_CONFIGURATION, "actions": actions}
     form = AutomationForm(
         data={
             "name": "saved-alert",
@@ -1356,4 +1359,4 @@ def test_automation_form_save_sets_project(create_organization, create_project):
     assert form.is_valid(), form.errors
     automation = form.save()
     assert automation.project == project
-    assert automation.configuration["actions"] == ["foo"]
+    assert automation.configuration["actions"] == actions

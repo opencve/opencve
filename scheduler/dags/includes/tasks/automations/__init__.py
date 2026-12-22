@@ -388,7 +388,20 @@ def filter_changes_for_automation(automation, changes, changes_details, cve_trac
         ):
             continue
 
-        if not evaluate_condition_tree(conditions_tree, change_details, cve_trackers):
+        try:
+            matches = evaluate_condition_tree(
+                conditions_tree, change_details, cve_trackers
+            )
+        except Exception:
+            logger.exception(
+                "Condition evaluation failed, skipping automation=%s project=%s change=%s",
+                automation.get("automation_id"),
+                automation.get("project_id"),
+                change_id,
+            )
+            return []
+
+        if not matches:
             continue
 
         matching_changes.append(change_id)
@@ -875,15 +888,25 @@ def build_report_notification_payload(**context):
     return True
 
 
+def _is_uuid(value):
+    try:
+        uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return True
+
+
 def build_notifications_cache(postgres_hook, action_items):
     """
     Build a cache of notifications to avoid multiple SQL queries.
     """
     notification_ids = {
-        action["value"]
+        str(action["value"])
         for item in action_items
         for action in item.get("actions", [])
-        if action.get("type") == "send_notification" and action.get("value")
+        if isinstance(action, dict)
+        and action.get("type") == "send_notification"
+        and _is_uuid(action.get("value"))
     }
     if not notification_ids:
         return {}
@@ -952,6 +975,13 @@ async def execute_actions_async(
             }
             notification_tasks = []
             for action in item["actions"]:
+                if not isinstance(action, dict):
+                    logger.warning(
+                        "Skipping invalid action %r for automation %s",
+                        action,
+                        item["automation"].get("automation_id"),
+                    )
+                    continue
 
                 # send_notification actions are dispatched concurrently via asyncio.gather
                 # (collected below) to parallelise HTTP calls. All other action types

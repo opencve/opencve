@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pendulum
+import pytest
 
 from includes.tasks.automations.conditions import (
     evaluate_condition_tree,
@@ -171,6 +172,38 @@ def test_epss_gte_condition_below():
     change = {"cve_metrics": {"epss": {"data": {"score": 0.1}}}}
     node = {"type": "epss_gte", "value": 0.5}
     assert evaluate_condition_node(node, change, {}) is False
+
+
+@pytest.mark.parametrize("score,expected", [(0.8, True), (0.1, False)])
+def test_epss_gte_condition_threshold_in_dict(score, expected):
+    """EPSS GTE reads a threshold wrapped as {"value": x} instead of raising."""
+    change = {"cve_metrics": {"epss": {"data": {"score": score}}}}
+    node = {"type": "epss_gte", "value": {"value": 0.5}}
+    assert evaluate_condition_node(node, change, {}) is expected
+
+
+@pytest.mark.parametrize(
+    "condition_type,metric_key",
+    [("epss_gte", "epss"), ("cvss_gte", "cvssV3_1")],
+)
+@pytest.mark.parametrize(
+    "value",
+    ["abc", [0.5], True, {"value": "abc"}, {"value": {"value": 0.5}}],
+)
+def test_score_conditions_invalid_threshold_return_false(
+    condition_type, metric_key, value
+):
+    """Malformed thresholds never match and never raise."""
+    change = {"cve_metrics": {metric_key: {"data": {"score": 1.0}}}}
+    node = {"type": condition_type, "value": value}
+    assert evaluate_condition_node(node, change, {}) is False
+
+
+def test_cvss_gte_condition_invalid_version_falls_back_to_v31():
+    """A non-string CVSS version uses the v3.1 metric instead of raising."""
+    change = {"cve_metrics": {"cvssV3_1": {"data": {"score": 8.0}}}}
+    node = {"type": "cvss_gte", "value": {"version": ["v4.0"], "value": 7.0}}
+    assert evaluate_condition_node(node, change, {}) is True
 
 
 def test_kev_present_condition_true():
@@ -400,3 +433,39 @@ def test_unknown_condition_returns_false():
     """Unknown condition type returns False."""
     node = {"type": "nonexistent_condition", "value": None}
     assert evaluate_condition_node(node, {}, {}) is False
+
+
+def test_conditions_read_values_wrapped_in_dict():
+    """Scalar conditions accept the {"value": x} shape the web formatter handles."""
+    change = {
+        "cve_id": "CVE-2024-0001",
+        "cve_vendors": ["foo", "foo$PRODUCT$bar"],
+        "cve_created_at": _published_days_ago(400),
+    }
+    trackers = {"CVE-2024-0001": {"status": "in_triage", "assignee_id": None}}
+    assert evaluate_condition_node(
+        {"type": "vendor_equals", "value": {"value": "foo"}}, change, trackers
+    )
+    assert evaluate_condition_node(
+        {"type": "product_equals", "value": {"value": "bar"}}, change, trackers
+    )
+    assert evaluate_condition_node(
+        {"type": "cve_status", "value": {"status": "in_triage"}}, change, trackers
+    )
+    assert evaluate_condition_node(
+        {"type": "cve_newer_than", "value": {"value": 401}}, change, trackers
+    )
+
+
+@pytest.mark.parametrize(
+    "tree",
+    [
+        "not-a-node",
+        ["not", "a", "node"],
+        {"operator": "AND", "children": "not-a-list"},
+        {"operator": "OR", "children": [None, 42]},
+    ],
+)
+def test_evaluate_condition_tree_invalid_nodes_return_false(tree):
+    """Malformed trees never match and never raise."""
+    assert evaluate_condition_tree(tree, {}, {}) is False

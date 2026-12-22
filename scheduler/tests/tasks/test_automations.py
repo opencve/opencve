@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -9,11 +10,13 @@ from includes.tasks.automations import (
     _all_matching_subscriptions,
     _execute_automation_actions,
     _resolve_action_chunks,
+    build_alert_work_items,
     build_cves_table_data,
     build_impact_summary_from_cves_table,
     build_notifications_cache,
     build_trackers_cache,
     chunk_actions,
+    execute_actions_async,
     filter_changes_for_automation,
     get_accumulation_period_bucket,
     get_due_period_bucket,
@@ -362,6 +365,98 @@ def test_filter_changes_report_skips_triggers():
     assert result == ["change-1"]
 
 
+def test_filter_changes_for_automation_isolates_condition_errors():
+    """A crashing condition skips this automation instead of raising."""
+    automation = {
+        "automation_id": "broken",
+        "trigger_type": "report",
+        "automation_conf": {"conditions": {"type": "cvss_gte", "value": 0}},
+    }
+    changes_details = {"change-1": {"cve_id": "CVE-2024-0001", "cve_metrics": {}}}
+
+    with patch(
+        "includes.tasks.automations.evaluate_condition_tree",
+        side_effect=TypeError("boom"),
+    ):
+        result = filter_changes_for_automation(
+            automation, ["change-1"], changes_details, {}
+        )
+
+    assert result == []
+
+
+def test_build_alert_work_items_survives_broken_automation():
+    """A broken automation is skipped; healthy ones still produce their actions."""
+    healthy_conditions = {"type": "cvss_gte", "value": 7.0}
+    broken_conditions = {"type": "cvss_gte", "value": "explode"}
+    automations = {
+        "proj-a": [
+            {
+                "automation_id": "broken",
+                "project_id": "proj-a",
+                "trigger_type": "alert",
+                "automation_conf": {
+                    "conditions": broken_conditions,
+                    "actions": [{"type": "send_notification", "value": NOTIF_1}],
+                },
+            },
+            {
+                "automation_id": "healthy",
+                "project_id": "proj-a",
+                "trigger_type": "alert",
+                "automation_conf": {
+                    "conditions": healthy_conditions,
+                    "actions": [{"type": "send_notification", "value": NOTIF_2}],
+                },
+            },
+        ]
+    }
+    changes_details = {
+        "change-1": {
+            "cve_id": "CVE-2024-0001",
+            "cve_metrics": {"cvssV3_1": {"data": {"score": 9.0}}},
+        }
+    }
+
+    def _redis_get(conn, prefix, start, end):
+        if prefix == "automations":
+            return automations
+        return changes_details
+
+    def _evaluate(tree, change_details, cve_trackers):
+        if tree is broken_conditions:
+            raise TypeError("float() argument must be ... not 'dict'")
+        return True
+
+    captured = {}
+
+    def _redis_set(conn, prefix, start, end, value):
+        captured[prefix] = value
+
+    with (
+        patch("includes.tasks.automations.RedisHook"),
+        patch("includes.tasks.automations.PostgresHook"),
+        patch("includes.tasks.automations.REDIS_PREFIX_AUTOMATIONS", "automations"),
+        patch("includes.tasks.automations.redis_get", side_effect=_redis_get),
+        patch("includes.tasks.automations.redis_set", side_effect=_redis_set),
+        patch(
+            "includes.tasks.automations.get_project_changes",
+            return_value={"proj-a": ["change-1"]},
+        ),
+        patch("includes.tasks.automations.build_trackers_cache", return_value={}),
+        patch("includes.tasks.automations.update_automations_last_execution"),
+        patch(
+            "includes.tasks.automations.evaluate_condition_tree",
+            side_effect=_evaluate,
+        ),
+    ):
+        assert build_alert_work_items.function(**_alert_automation_context())
+
+    queued = [item for chunk in captured.popitem()[1]["chunks"] for item in chunk]
+    assert [item["automation"]["automation_id"] for item in queued] == ["healthy"]
+    assert queued[0]["changes"] == ["change-1"]
+
+
 def test_chunk_actions(override_conf):
     """Actions list is divided into chunks based on max_automations_map_length."""
     override_conf("opencve", "max_automations_map_length", "2")
@@ -477,24 +572,28 @@ def test_list_alert_action_chunk_indices_mapping_enabled(override_conf):
     assert result == [0, 1, 2]
 
 
+NOTIF_1 = "11111111-1111-1111-1111-111111111111"
+NOTIF_2 = "22222222-2222-2222-2222-222222222222"
+
+
 def test_build_notifications_cache_single_query_for_duplicate_ids():
     """Deduplicates notification IDs and loads them in one SQL round-trip."""
     mock_hook = MagicMock()
     mock_hook.get_records.return_value = [
-        ("notif-1", "Email", "email", {"to": "a@b.c"}),
-        ("notif-2", "Webhook", "webhook", {"url": "https://x"}),
+        (NOTIF_1, "Email", "email", {"to": "a@b.c"}),
+        (NOTIF_2, "Webhook", "webhook", {"url": "https://x"}),
     ]
     action_items = [
         {
             "actions": [
-                {"type": "send_notification", "value": "notif-1"},
+                {"type": "send_notification", "value": NOTIF_1},
                 {"type": "assign_user", "value": "user-1"},
             ]
         },
         {
             "actions": [
-                {"type": "send_notification", "value": "notif-1"},
-                {"type": "send_notification", "value": "notif-2"},
+                {"type": "send_notification", "value": NOTIF_1},
+                {"type": "send_notification", "value": NOTIF_2},
             ]
         },
     ]
@@ -504,12 +603,39 @@ def test_build_notifications_cache_single_query_for_duplicate_ids():
     mock_hook.get_records.assert_called_once()
     assert set(
         mock_hook.get_records.call_args.kwargs["parameters"]["notification_ids"]
-    ) == {
-        "notif-1",
-        "notif-2",
-    }
-    assert cache["notif-1"]["name"] == "Email"
-    assert cache["notif-2"]["type"] == "webhook"
+    ) == {NOTIF_1, NOTIF_2}
+    assert cache[NOTIF_1]["name"] == "Email"
+    assert cache[NOTIF_2]["type"] == "webhook"
+
+
+def test_build_notifications_cache_ignores_invalid_ids_and_actions():
+    """Non-UUID notification ids and non-dict actions never reach the uuid[] cast."""
+    mock_hook = MagicMock()
+    mock_hook.get_records.return_value = []
+    action_items = [
+        {
+            "actions": [
+                "not-an-action",
+                {"type": "send_notification", "value": "not-a-uuid"},
+                {"type": "send_notification", "value": {"id": NOTIF_1}},
+                {"type": "send_notification", "value": NOTIF_1},
+            ]
+        }
+    ]
+
+    build_notifications_cache(mock_hook, action_items)
+
+    assert mock_hook.get_records.call_args.kwargs["parameters"]["notification_ids"] == [
+        NOTIF_1
+    ]
+
+
+def test_build_notifications_cache_skips_query_when_only_invalid_ids():
+    mock_hook = MagicMock()
+    action_items = [{"actions": [{"type": "send_notification", "value": "notif-1"}]}]
+
+    assert build_notifications_cache(mock_hook, action_items) == {}
+    mock_hook.get_records.assert_not_called()
 
 
 def test_build_notifications_cache_empty_when_no_send_notification():
@@ -549,6 +675,45 @@ def test_execute_automation_actions_single_chunk_index():
     assert captured_items == [chunk_b]
 
 
+def test_execute_actions_async_skips_non_dict_actions():
+    """Malformed actions are skipped; valid ones in the same item still run."""
+    valid_action = {"type": "change_status", "value": "resolved"}
+    item = {
+        "automation": {"automation_id": "a"},
+        "changes": [],
+        "actions": ["not-an-action", None, valid_action],
+    }
+    execute_action = AsyncMock(return_value={"status": "success"})
+
+    with (
+        patch("includes.tasks.automations.PostgresHook"),
+        patch("includes.tasks.automations.conf.getint", return_value=5),
+        patch("includes.tasks.automations.build_notifications_cache", return_value={}),
+        patch(
+            "includes.tasks.automations.insert_automation_execution",
+            return_value="exec-1",
+        ),
+        patch(
+            "includes.tasks.automations.insert_automation_execution_result"
+        ) as insert_result,
+        patch("includes.tasks.automations.execute_action", execute_action),
+    ):
+        asyncio.run(
+            execute_actions_async(
+                action_items=[item],
+                changes_details={},
+                period={
+                    "start": pendulum.datetime(2024, 1, 1, 1, tz="UTC"),
+                    "end": pendulum.datetime(2024, 1, 1, 2, tz="UTC"),
+                },
+            )
+        )
+
+    execute_action.assert_awaited_once()
+    assert execute_action.await_args.args[0] is valid_action
+    insert_result.assert_called_once()
+
+
 def test_chunk_actions_fallback_to_legacy_max_notifications_map_length():
     """Uses max_notifications_map_length when max_automations_map_length is absent."""
 
@@ -560,9 +725,12 @@ def test_chunk_actions_fallback_to_legacy_max_notifications_map_length():
         assert key == "max_notifications_map_length"
         return 2
 
-    with patch(
-        "includes.tasks.automations.conf.has_option", side_effect=mock_has_option
-    ), patch("includes.tasks.automations.conf.getint", side_effect=mock_getint):
+    with (
+        patch(
+            "includes.tasks.automations.conf.has_option", side_effect=mock_has_option
+        ),
+        patch("includes.tasks.automations.conf.getint", side_effect=mock_getint),
+    ):
         actions = [{"a": 1}, {"a": 2}, {"a": 3}]
         result = chunk_actions(actions)
         assert len(result) == 2

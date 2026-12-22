@@ -1,13 +1,17 @@
 import re
+import uuid
 from datetime import datetime
 
 from django.core.exceptions import ValidationError
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from cves.constants import CVSS_VERSIONS
-from projects.models import Automation, get_default_automation_config
+from projects.automations import TRIGGER_LABELS
+from projects.models import Automation, CveTracker, get_default_automation_config
 
 _CVSS_VERSION_VALUES = frozenset(version for version, _label in CVSS_VERSIONS)
+_CVE_STATUS_VALUES = frozenset(status for status, _label in CveTracker.STATUS_CHOICES)
+CVE_NEWER_THAN_MAX_DAYS = 36500
 
 RESERVED_AUTOMATION_NAMES = frozenset({"add"})
 AUTOMATION_NAME_RESERVED_MESSAGE = "This name is reserved."
@@ -76,10 +80,89 @@ def _is_real_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _condition_threshold(value):
+def _is_uuid(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _validate_cvss_gte(value):
     if isinstance(value, dict):
-        return value.get("value")
-    return value
+        threshold = value.get("value")
+        version = value.get("version")
+        if version is not None and (
+            not isinstance(version, str) or version not in _CVSS_VERSION_VALUES
+        ):
+            raise ValidationError("cvss_gte version is invalid.")
+    else:
+        threshold = value
+
+    if not _is_real_number(threshold):
+        raise ValidationError("cvss_gte condition requires a numeric score.")
+    if not 0 <= threshold <= 10:
+        raise ValidationError("cvss_gte score must be between 0 and 10.")
+
+
+def _validate_epss_gte(value):
+    if isinstance(value, dict):
+        raise ValidationError("epss_gte value must be a number, not an object.")
+    if not _is_real_number(value):
+        raise ValidationError("epss_gte condition requires a numeric score.")
+    if not 0 <= value <= 1:
+        raise ValidationError("epss_gte score must be between 0 and 1.")
+
+
+def _validate_boolean(condition_type):
+    def _validate(value):
+        if not isinstance(value, bool):
+            raise ValidationError(f"{condition_type} value must be a boolean.")
+
+    return _validate
+
+
+def _validate_non_empty_string(condition_type):
+    def _validate(value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValidationError(f"{condition_type} value must be a non-empty string.")
+
+    return _validate
+
+
+def _validate_cve_newer_than(value):
+    if not _is_real_number(value):
+        raise ValidationError("cve_newer_than value must be a whole number of days.")
+    # Range check first: it also rejects inf and nan before int() is called
+    if not 0 <= value <= CVE_NEWER_THAN_MAX_DAYS:
+        raise ValidationError(
+            f"cve_newer_than value must be between 0 and {CVE_NEWER_THAN_MAX_DAYS}."
+        )
+    if value != int(value):
+        raise ValidationError("cve_newer_than value must be a whole number of days.")
+
+
+def _is_cve_status(value):
+    return isinstance(value, str) and value in _CVE_STATUS_VALUES
+
+
+def _validate_cve_status(value):
+    if not _is_cve_status(value):
+        raise ValidationError("cve_status value is invalid.")
+
+
+_CONDITION_VALIDATORS = {
+    "cvss_gte": _validate_cvss_gte,
+    "epss_gte": _validate_epss_gte,
+    "kev_present": _validate_boolean("kev_present"),
+    "cve_unassigned": _validate_boolean("cve_unassigned"),
+    "vendor_equals": _validate_non_empty_string("vendor_equals"),
+    "product_equals": _validate_non_empty_string("product_equals"),
+    "cve_newer_than": _validate_cve_newer_than,
+    "cve_status": _validate_cve_status,
+}
 
 
 def _validate_condition_leaf(node):
@@ -87,26 +170,35 @@ def _validate_condition_leaf(node):
         raise ValidationError("Condition leaf must have 'value'.")
 
     condition_type = node.get("type")
-    value = node["value"]
+    validator = (
+        _CONDITION_VALIDATORS.get(condition_type)
+        if isinstance(condition_type, str)
+        else None
+    )
+    if validator is None:
+        raise ValidationError(f"Unknown condition type: {condition_type!r}.")
 
-    if condition_type == "cvss_gte":
-        threshold = _condition_threshold(value)
-        if not _is_real_number(threshold):
-            raise ValidationError("cvss_gte condition requires a numeric score.")
-        if not 0 <= float(threshold) <= 10:
-            raise ValidationError("cvss_gte score must be between 0 and 10.")
-        if isinstance(value, dict):
-            version = value.get("version")
-            if version is not None and version not in _CVSS_VERSION_VALUES:
-                raise ValidationError("cvss_gte version is invalid.")
-        return
+    validator(node["value"])
 
-    if condition_type == "epss_gte":
-        threshold = _condition_threshold(value)
-        if not _is_real_number(threshold):
-            raise ValidationError("epss_gte condition requires a numeric score.")
-        if not 0 <= float(threshold) <= 1:
-            raise ValidationError("epss_gte score must be between 0 and 1.")
+
+def _validate_action(action):
+    if not isinstance(action, dict):
+        raise ValidationError("Each action must be an object.")
+
+    action_type = action.get("type")
+    value = action.get("value")
+
+    if action_type in ("send_notification", "assign_user"):
+        if not _is_uuid(value):
+            raise ValidationError(f"{action_type} value must be a valid identifier.")
+    elif action_type == "change_status":
+        if not _is_cve_status(value):
+            raise ValidationError("change_status value is invalid.")
+    elif action_type == "generate_report":
+        if not isinstance(value, bool):
+            raise ValidationError("generate_report value must be a boolean.")
+    else:
+        raise ValidationError(f"Unknown action type: {action_type!r}.")
 
 
 def validate_conditions_tree(node):
@@ -146,6 +238,8 @@ def validate_automation_configuration(configuration, *, trigger_type):
 
     if not isinstance(configuration["actions"], list):
         raise ValidationError("Actions must be a list.")
+    for action in configuration["actions"]:
+        _validate_action(action)
 
     if "triggers" in configuration:
         if not isinstance(configuration["triggers"], list):
@@ -153,6 +247,8 @@ def validate_automation_configuration(configuration, *, trigger_type):
         for trigger in configuration["triggers"]:
             if not isinstance(trigger, str):
                 raise ValidationError("Each trigger must be a string.")
+            if trigger not in TRIGGER_LABELS:
+                raise ValidationError(f"Unknown trigger: {trigger!r}.")
 
     if trigger_type == Automation.TRIGGER_ALERT:
         triggers = configuration.get("triggers") or []
