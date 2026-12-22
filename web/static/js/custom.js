@@ -4223,7 +4223,7 @@ $(document).ready(function() {
         label: 'The CVE was published less than {value} days ago', 
         input: 'number', 
         min: 0, 
-        max: 365, 
+        max: 36500, 
         step: 1 
       },
       cve_unassigned: { 
