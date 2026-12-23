@@ -21,9 +21,42 @@ from includes.tasks.automations import (
     get_accumulation_period_bucket,
     get_due_period_bucket,
     get_report_period_window,
+    is_configuration_too_deep,
     list_alert_action_chunk_indices,
+    MAX_AUTOMATION_CONFIGURATION_DEPTH,
+    skip_too_deep_automations,
     use_alert_action_task_mapping,
 )
+
+
+def _nested_configuration(depth):
+    value = 1
+    for _ in range(depth):
+        value = {"children": value}
+    return value
+
+
+def test_is_configuration_too_deep():
+    """Only configurations nested beyond the limit are flagged."""
+    assert not is_configuration_too_deep(None)
+    assert not is_configuration_too_deep(
+        {"conditions": {"operator": "OR", "children": []}, "actions": []}
+    )
+    assert not is_configuration_too_deep(
+        _nested_configuration(MAX_AUTOMATION_CONFIGURATION_DEPTH)
+    )
+    assert is_configuration_too_deep(
+        _nested_configuration(MAX_AUTOMATION_CONFIGURATION_DEPTH + 1)
+    )
+    assert is_configuration_too_deep(_nested_configuration(5000))
+
+
+def test_skip_too_deep_automations():
+    """Deep configurations are dropped so one tenant cannot fail the shared task."""
+    ok = ("p1", "proj", "org", "a1", "ok", "alert", None, None, None, None, {})
+    deep = ("p2", "proj", "org", "a2", "deep", "alert", None, None, None, None)
+    deep += (_nested_configuration(5000),)
+    assert skip_too_deep_automations([ok, deep], conf_index=10) == [ok]
 
 
 def test_cvss_score_to_severity_critical():

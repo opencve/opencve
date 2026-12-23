@@ -1179,6 +1179,24 @@ def test_automation_form_invalid_configuration_json(
     assert "configuration_json" in form.errors
 
 
+def test_automation_form_rejects_json_beyond_recursion_limit(
+    create_organization, create_project
+):
+    """Reject JSON nested deeper than the parser recursion limit."""
+    org = create_organization(name="my-orga")
+    project = create_project(name="my-project", organization=org)
+
+    form = AutomationForm(
+        data={
+            "name": "deep-config",
+            "trigger_type": Automation.TRIGGER_ALERT,
+            "configuration_json": "[" * 100000 + "]" * 100000,
+        },
+        project=project,
+    )
+    assert "Invalid JSON format." in str(form.errors["configuration_json"])
+
+
 def test_automation_form_configuration_missing_keys(
     create_organization, create_project
 ):

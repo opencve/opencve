@@ -368,7 +368,7 @@ class AutomationForm(forms.ModelForm):
 
         try:
             config = json.loads(config_json)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             raise forms.ValidationError("Invalid JSON format.")
 
         trigger_type = self._get_trigger_type()

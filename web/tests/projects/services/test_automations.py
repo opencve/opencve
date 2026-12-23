@@ -53,25 +53,39 @@ def test_validate_automation_name_exclude_automation(
     )
 
 
-def test_validate_conditions_tree_group():
-    """Accept a valid group node with OR operator and children."""
-    validate_conditions_tree(
+def _tree(*conditions):
+    return {
+        "operator": "OR",
+        "children": [{"operator": "AND", "children": [*conditions]}],
+    }
+
+
+@pytest.mark.parametrize(
+    "tree",
+    [
+        {"operator": "OR", "children": []},
+        {"operator": "OR", "children": [{"operator": "AND", "children": []}]},
         {
             "operator": "OR",
-            "children": [{"type": "kev_present", "value": True}],
-        }
-    )
-
-
-def test_validate_conditions_tree_leaf():
-    """Accept a valid leaf condition node."""
-    validate_conditions_tree({"type": "kev_present", "value": True})
-
-
-def test_validate_conditions_tree_invalid_node():
-    """Reject condition nodes missing operator or type."""
-    with pytest.raises(ValidationError, match="Condition node must have"):
-        validate_conditions_tree({})
+            "children": [
+                {
+                    "operator": "AND",
+                    "children": [
+                        {"type": "kev_present", "value": True},
+                        {"type": "epss_gte", "value": 0.5},
+                    ],
+                },
+                {
+                    "operator": "AND",
+                    "children": [{"type": "kev_present", "value": True}],
+                },
+            ],
+        },
+    ],
+)
+def test_validate_conditions_tree_accepts_ui_shape(tree):
+    """Accept an OR of AND groups of conditions, including empty groups."""
+    validate_conditions_tree(tree)
 
 
 @pytest.mark.parametrize(
@@ -89,15 +103,15 @@ def test_validate_conditions_tree_rejects_non_numeric_cvss(value):
     with pytest.raises(
         ValidationError, match="cvss_gte condition requires a numeric score"
     ):
-        validate_conditions_tree({"type": "cvss_gte", "value": value})
+        validate_conditions_tree(_tree({"type": "cvss_gte", "value": value}))
 
 
 def test_validate_conditions_tree_accepts_numeric_cvss():
     """Accept cvss_gte leaves with a numeric score, including zero."""
     validate_conditions_tree(
-        {"type": "cvss_gte", "value": {"version": "v3.1", "value": 0}}
+        _tree({"type": "cvss_gte", "value": {"version": "v3.1", "value": 0}})
     )
-    validate_conditions_tree({"type": "cvss_gte", "value": 7.5})
+    validate_conditions_tree(_tree({"type": "cvss_gte", "value": 7.5}))
 
 
 def test_validate_conditions_tree_rejects_non_numeric_epss():
@@ -105,7 +119,7 @@ def test_validate_conditions_tree_rejects_non_numeric_epss():
     with pytest.raises(
         ValidationError, match="epss_gte condition requires a numeric score"
     ):
-        validate_conditions_tree({"type": "epss_gte", "value": None})
+        validate_conditions_tree(_tree({"type": "epss_gte", "value": None}))
 
 
 @pytest.mark.parametrize(
@@ -129,7 +143,7 @@ def test_validate_conditions_tree_rejects_non_numeric_epss():
 )
 def test_validate_conditions_tree_accepts_valid_leaves(condition):
     """Accept every condition type with the value shape produced by the UI."""
-    validate_conditions_tree({"operator": "AND", "children": [condition]})
+    validate_conditions_tree(_tree(condition))
 
 
 @pytest.mark.parametrize(
@@ -161,27 +175,65 @@ def test_validate_conditions_tree_accepts_valid_leaves(condition):
         ({"type": "severity", "value": "high"}, "Unknown condition type"),
         ({"type": ["cvss_gte"], "value": 7}, "Unknown condition type"),
         ({"type": "cvss_gte"}, "must have 'value'"),
+        (
+            {"type": "cvss_gte", "value": {"score": 7, "version": "v3.1"}, "x": 1},
+            "Unknown key in condition: 'x'",
+        ),
+        (
+            {"type": "cvss_gte", "value": 7, "version": "v3.1"},
+            "Unknown key in condition: 'version'",
+        ),
     ],
 )
 def test_validate_conditions_tree_rejects_invalid_leaves(condition, message):
     """Reject leaves whose type is unknown or whose value has the wrong shape."""
     with pytest.raises(ValidationError, match=message):
-        validate_conditions_tree({"operator": "AND", "children": [condition]})
+        validate_conditions_tree(_tree(condition))
 
 
 @pytest.mark.parametrize(
-    "node,message",
+    "tree,message",
     [
-        ("cvss_gte", "must be an object"),
-        ({"operator": "XOR", "children": []}, "OR or AND"),
+        ("cvss_gte", "Conditions root must be an object"),
+        ({}, "Conditions root operator must be OR"),
+        ({"type": "kev_present", "value": True}, "Conditions root operator must be OR"),
+        ({"operator": "AND", "children": []}, "Conditions root operator must be OR"),
         ({"operator": "OR", "children": {"type": "kev_present"}}, "must be a list"),
-        ({"operator": "OR", "children": [None]}, "must be an object"),
+        ({"operator": "OR", "children": [None]}, "Condition group must be an object"),
+        (
+            {"operator": "OR", "children": [{"type": "kev_present", "value": True}]},
+            "Condition group operator must be AND",
+        ),
+        (
+            {"operator": "OR", "children": [{"operator": "OR", "children": []}]},
+            "Condition group operator must be AND",
+        ),
+        (
+            {"operator": "OR", "children": [{"operator": "AND", "children": None}]},
+            "must be a list",
+        ),
+        (
+            {"operator": "OR", "children": [], "type": "kev_present"},
+            "Unknown key in conditions root: 'type'",
+        ),
+        (
+            {
+                "operator": "OR",
+                "children": [{"operator": "AND", "children": [], "x": 1}],
+            },
+            "Unknown key in condition group: 'x'",
+        ),
+        (_tree(None), "Condition must be an object"),
+        (
+            _tree({"operator": "AND", "children": []}),
+            "Condition groups cannot be nested",
+        ),
     ],
 )
-def test_validate_conditions_tree_rejects_invalid_nodes(node, message):
-    """Reject malformed group nodes."""
+def test_validate_conditions_tree_rejects_invalid_shapes(tree, message):
+    """Reject anything that is not an OR of AND groups of conditions."""
     with pytest.raises(ValidationError, match=message):
-        validate_conditions_tree(node)
+        validate_conditions_tree(tree)
 
 
 @pytest.mark.parametrize(
@@ -249,6 +301,10 @@ def test_validate_automation_configuration_accepts_valid_actions(action):
         ({"type": "generate_report", "value": "yes"}, "must be a boolean"),
         ({"type": "delete_project", "value": True}, "Unknown action type"),
         ({"value": True}, "Unknown action type"),
+        (
+            {"type": "generate_report", "value": True, "name": "x"},
+            "Unknown key in action: 'name'",
+        ),
     ],
 )
 def test_validate_automation_configuration_rejects_invalid_actions(action, message):
@@ -281,6 +337,15 @@ def test_validate_automation_configuration_missing_conditions():
     """Reject configuration missing required conditions and actions keys."""
     with pytest.raises(ValidationError, match="Configuration must contain"):
         validate_automation_configuration({}, trigger_type=Automation.TRIGGER_ALERT)
+
+
+def test_validate_automation_configuration_rejects_unknown_keys():
+    """Reject top-level configuration keys outside the allowlist."""
+    with pytest.raises(ValidationError, match="Unknown key in configuration: 'note'"):
+        validate_automation_configuration(
+            {**MINIMAL_ALERT_CONFIGURATION, "note": "x"},
+            trigger_type=Automation.TRIGGER_ALERT,
+        )
 
 
 def test_validate_automation_configuration_alert_requires_triggers():

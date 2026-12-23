@@ -262,7 +262,9 @@ def test_create_invalid_conditions_returns_400(
     )
 
     assert response.status_code == 400
-    assert "Condition node must have" in str(response.json()["error"]["details"])
+    assert "Conditions root operator must be OR" in str(
+        response.json()["error"]["details"]
+    )
 
 
 @pytest.mark.django_db
@@ -325,7 +327,12 @@ def test_create_wrapped_epss_threshold_returns_400(
                     "conditions": {
                         "operator": "OR",
                         "children": [
-                            {"type": "epss_gte", "value": {"value": 0.5}},
+                            {
+                                "operator": "AND",
+                                "children": [
+                                    {"type": "epss_gte", "value": {"value": 0.5}},
+                                ],
+                            }
                         ],
                     },
                 },

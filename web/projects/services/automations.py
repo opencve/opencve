@@ -13,6 +13,11 @@ _CVSS_VERSION_VALUES = frozenset(version for version, _label in CVSS_VERSIONS)
 _CVE_STATUS_VALUES = frozenset(status for status, _label in CveTracker.STATUS_CHOICES)
 CVE_NEWER_THAN_MAX_DAYS = 36500
 
+_CONFIGURATION_KEYS = frozenset({"triggers", "conditions", "actions"})
+_CONDITION_GROUP_KEYS = frozenset({"operator", "children"})
+_CONDITION_LEAF_KEYS = frozenset({"type", "value"})
+_ACTION_KEYS = frozenset({"type", "value", "notification_name", "username", "label"})
+
 RESERVED_AUTOMATION_NAMES = frozenset({"add"})
 AUTOMATION_NAME_RESERVED_MESSAGE = "This name is reserved."
 AUTOMATION_NAME_TAKEN_MESSAGE = "This name already exists."
@@ -165,7 +170,14 @@ _CONDITION_VALIDATORS = {
 }
 
 
+def _reject_unknown_keys(obj, allowed_keys, location):
+    unknown = sorted(key for key in obj if key not in allowed_keys)
+    if unknown:
+        raise ValidationError(f"Unknown key in {location}: {unknown[0]!r}.")
+
+
 def _validate_condition_leaf(node):
+    _reject_unknown_keys(node, _CONDITION_LEAF_KEYS, "condition")
     if "value" not in node:
         raise ValidationError("Condition leaf must have 'value'.")
 
@@ -184,6 +196,7 @@ def _validate_condition_leaf(node):
 def _validate_action(action):
     if not isinstance(action, dict):
         raise ValidationError("Each action must be an object.")
+    _reject_unknown_keys(action, _ACTION_KEYS, "action")
 
     action_type = action.get("type")
     value = action.get("value")
@@ -201,29 +214,28 @@ def _validate_action(action):
         raise ValidationError(f"Unknown action type: {action_type!r}.")
 
 
-def validate_conditions_tree(node):
-    """Validate the conditions tree"""
+def _validate_condition_group(node, operator, location):
     if not isinstance(node, dict):
-        raise ValidationError("Condition node must be an object.")
+        raise ValidationError(f"{location} must be an object.")
+    if node.get("operator") != operator:
+        raise ValidationError(f"{location} operator must be {operator}.")
+    _reject_unknown_keys(node, _CONDITION_GROUP_KEYS, location.lower())
 
-    if "operator" in node:
-        if node["operator"] not in ("OR", "AND"):
-            raise ValidationError("Operator must be OR or AND.")
+    children = node.get("children")
+    if not isinstance(children, list):
+        raise ValidationError("Children must be a list.")
+    return children
 
-        children = node.get("children")
-        if not isinstance(children, list):
-            raise ValidationError("Children must be a list.")
 
-        for child in children:
-            validate_conditions_tree(child)
-
-    elif "type" in node:
-        _validate_condition_leaf(node)
-
-    else:
-        raise ValidationError(
-            "Condition node must have 'operator' and 'children' or 'type' and 'value'."
-        )
+def validate_conditions_tree(tree):
+    """Validate the conditions tree: an OR of AND groups of conditions."""
+    for group in _validate_condition_group(tree, "OR", "Conditions root"):
+        for condition in _validate_condition_group(group, "AND", "Condition group"):
+            if not isinstance(condition, dict):
+                raise ValidationError("Condition must be an object.")
+            if "operator" in condition:
+                raise ValidationError("Condition groups cannot be nested.")
+            _validate_condition_leaf(condition)
 
 
 def validate_automation_configuration(configuration, *, trigger_type):
@@ -233,6 +245,7 @@ def validate_automation_configuration(configuration, *, trigger_type):
 
     if "conditions" not in configuration or "actions" not in configuration:
         raise ValidationError("Configuration must contain 'conditions' and 'actions'.")
+    _reject_unknown_keys(configuration, _CONFIGURATION_KEYS, "configuration")
 
     validate_conditions_tree(configuration["conditions"])
 

@@ -4430,7 +4430,12 @@ def test_automation_configuration_view_update_config(
         "triggers": ["kev_added"],
         "conditions": {
             "operator": "OR",
-            "children": [{"type": "kev_present", "value": True}],
+            "children": [
+                {
+                    "operator": "AND",
+                    "children": [{"type": "kev_present", "value": True}],
+                }
+            ],
         },
         "actions": [
             {
