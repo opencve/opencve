@@ -4,7 +4,9 @@ from django.test import override_settings
 
 from projects.services.notifications import (
     NOTIFICATION_NAME_TAKEN_MESSAGE,
+    NOTIFICATION_PENDING_ENABLE_MESSAGE,
     build_notification_extras,
+    ensure_notification_can_be_enabled,
     mask_slack_webhook_url,
     normalize_configuration_input,
     safe_notification_configuration,
@@ -170,3 +172,50 @@ def test_mask_slack_webhook_url_malformed_url():
     assert mask_slack_webhook_url("not-a-valid-url") == (
         "https://hooks.slack.com/services/***/***"
     )
+
+
+def test_validate_notification_write_configuration_rejects_invalid_email():
+    """Reject email configuration values that are not valid addresses."""
+    with pytest.raises(ValidationError, match="valid email"):
+        validate_notification_write_configuration(
+            "email",
+            {"email": "not-an-email"},
+            require_values=True,
+        )
+
+
+def test_validate_notification_write_configuration_rejects_empty_email_on_update():
+    """Reject empty email values even when required keys are not enforced."""
+    with pytest.raises(ValidationError, match="required"):
+        validate_notification_write_configuration(
+            "email",
+            {"email": ""},
+            require_values=False,
+        )
+
+
+def test_validate_notification_outbound_url_rejects_invalid_url():
+    """Reject outbound URLs that are not valid URLs."""
+    with pytest.raises(ValidationError, match="Enter a valid URL."):
+        validate_notification_outbound_url("not-a-url")
+
+
+@pytest.mark.django_db
+def test_ensure_notification_can_be_enabled_rejects_pending_email(
+    create_organization, create_project, create_notification
+):
+    """Refuse enabling an email notification that is still pending confirmation."""
+    org = create_organization(name="org")
+    project = create_project(name="proj", organization=org)
+    notification = create_notification(
+        name="email-alerts",
+        project=project,
+        type="email",
+        configuration={
+            "extras": {"email": "a@example.com", "confirmation_token": "tok"}
+        },
+        is_enabled=False,
+    )
+
+    with pytest.raises(ValidationError, match=NOTIFICATION_PENDING_ENABLE_MESSAGE):
+        ensure_notification_can_be_enabled(notification, True)
