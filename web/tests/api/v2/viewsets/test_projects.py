@@ -163,3 +163,44 @@ def test_delete_project_returns_204(client, api_context, write_token, create_pro
 
     assert response.status_code == 204
     assert not Project.objects.filter(name="prod", organization=organization).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("name", ["ITO/CSI", "foo_bar"])
+def test_create_invalid_project_name_returns_400(client, write_token, name):
+    """POST rejects project names that do not match the slug validator."""
+    response = client.post(
+        projects_url(),
+        data=json.dumps({"name": name}),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert_v2_error(
+        response,
+        "validation_error",
+        details={"name": ["Special characters (except dash) are not accepted"]},
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("name", ["ITO/CSI", "foo_bar"])
+def test_patch_invalid_project_name_returns_400(
+    client, write_token, create_project, api_context, name
+):
+    """PATCH rejects project names that do not match the slug validator."""
+    _user, organization, _create_token = api_context
+    create_project(name="prod", organization=organization)
+
+    response = client.patch(
+        project_detail_url(),
+        data=json.dumps({"name": name}),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert_v2_error(
+        response,
+        "validation_error",
+        details={"name": ["Special characters (except dash) are not accepted"]},
+    )
