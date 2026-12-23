@@ -1,4 +1,6 @@
 from django.db import transaction
+from django.http import Http404
+from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import ValidationError
 
 from cves.constants import PRODUCT_SEPARATOR
@@ -19,6 +21,19 @@ def project_subscribed_cves(project):
     if not keys:
         return Cve.objects.none()
     return Cve.objects.filter(vendors__has_any_keys=keys)
+
+
+def cve_matches_project_subscriptions(project, cve):
+    """Return True if the CVE is within the project's subscription scope."""
+    return project_subscribed_cves(project).filter(id=cve.id).exists()
+
+
+def get_project_subscribed_cve_or_404(project, cve_id):
+    """Return a CVE that belongs to the project subscriptions, or 404."""
+    cve = get_object_or_404(Cve, cve_id=cve_id)
+    if not cve_matches_project_subscriptions(project, cve):
+        raise Http404
+    return cve
 
 
 def project_in_scope_trackers(project, queryset=None):

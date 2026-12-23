@@ -845,8 +845,6 @@ class SubscriptionView(LoginRequiredMixin, OrganizationRequiredMixin, TemplateVi
             if action == "subscribe":
                 subscribe_project(project, vendor_name=vendor.name)
             else:
-                if vendor.name not in project.subscriptions.get("vendors", []):
-                    raise Http404()
                 unsubscribe_project(project, vendor_name=vendor.name)
         else:
             product = get_object_or_404(Product, id=obj_id)
@@ -857,10 +855,6 @@ class SubscriptionView(LoginRequiredMixin, OrganizationRequiredMixin, TemplateVi
                     product_name=product.name,
                 )
             else:
-                if product.vendored_name not in project.subscriptions.get(
-                    "products", []
-                ):
-                    raise Http404()
                 unsubscribe_project(
                     project,
                     vendor_name=product.vendor.name,

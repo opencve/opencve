@@ -1,5 +1,6 @@
 import secrets
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Exists, OuterRef, Prefetch, Q
 from django.shortcuts import get_object_or_404
 from drf_spectacular.helpers import forced_singular_serializer
@@ -97,9 +98,11 @@ from projects.services.project_memberships import (
 )
 from projects.services.notifications import (
     build_notification_extras,
+    ensure_notification_can_be_enabled,
     normalize_configuration_input,
 )
 from projects.services.subscriptions import (
+    cve_matches_project_subscriptions,
     project_subscribed_cves,
     project_subscription_vendor_keys,
     replace_project_subscriptions,
@@ -113,7 +116,7 @@ from users.models import User
 
 def _cve_matches_project_subscriptions(project, cve):
     """Return True if the CVE matches the project subscriptions"""
-    return project_subscribed_cves(project).filter(id=cve.id).exists()
+    return cve_matches_project_subscriptions(project, cve)
 
 
 @extend_schema(tags=[PROJECTS_TAG])
@@ -633,6 +636,20 @@ class NotificationViewSet(ViewSetMixin, ProjectScopedMixin, viewsets.ModelViewSe
                         email_changed = bool(new_email)
                         save_kwargs["is_enabled"] = False
             save_kwargs["configuration"] = {"extras": extras}
+
+        wanted_enabled = save_kwargs.get(
+            "is_enabled",
+            serializer.validated_data.get("is_enabled", notification.is_enabled),
+        )
+        pending_notification = notification
+        if "configuration" in save_kwargs:
+            pending_notification = Notification(
+                configuration=save_kwargs["configuration"],
+            )
+        try:
+            ensure_notification_can_be_enabled(pending_notification, wanted_enabled)
+        except DjangoValidationError as exc:
+            raise ValidationError({"is_enabled": list(exc.messages)}) from exc
 
         # Save the notification
         serializer.save(**save_kwargs)
