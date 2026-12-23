@@ -5,12 +5,10 @@ from django.shortcuts import get_object_or_404
 from drf_spectacular.helpers import forced_singular_serializer
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 
 from authorization.helpers import assignable_tracker_users
-from authorization.permissions import PROJECT_MEMBERS_VIEW
-from authorization.view_helpers import check_project_permission
 from changes.models import Change, Report
 from cves.models import Cve
 from cves.search import (
@@ -851,13 +849,6 @@ class ReportViewSet(ViewSetMixin, ProjectScopedMixin, viewsets.ReadOnlyModelView
         return ReportSerializer
 
 
-def _require_api_actor(request):
-    user = request.user
-    if not user or not user.is_authenticated:
-        raise PermissionDenied("This token has no associated user for authorization.")
-    return user
-
-
 @extend_schema(parameters=ORG_PROJECT_PATH_PARAMS, tags=[MEMBERS_TAG])
 @extend_schema_view(
     list=extend_schema(
@@ -914,12 +905,7 @@ class ProjectMemberViewSet(
             .order_by("membership__user__username")
         )
 
-    def list(self, request, *args, **kwargs):
-        check_project_permission(request, self.get_project(), PROJECT_MEMBERS_VIEW)
-        return super().list(request, *args, **kwargs)
-
     def create(self, request, *args, **kwargs):
-        actor_user = _require_api_actor(request)
         project = self.get_project()
         organization = self.get_organization()
         serializer = ProjectMembershipCreateSerializer(data=request.data)
@@ -941,8 +927,7 @@ class ProjectMemberViewSet(
             project=project,
             membership=membership,
             role=serializer.validated_data["role"],
-            actor_user=actor_user,
-            actor_organization=organization,
+            as_organization_token=True,
         )
         return Response(
             ProjectMembershipSerializer(project_membership).data,
@@ -950,21 +935,18 @@ class ProjectMemberViewSet(
         )
 
     def partial_update(self, request, *args, **kwargs):
-        actor_user = _require_api_actor(request)
         project_membership = self.get_object()
         serializer = ProjectMembershipUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         project_membership = update_project_member_role(
             project_membership=project_membership,
             role=serializer.validated_data["role"],
-            actor_user=actor_user,
-            actor_organization=self.get_organization(),
+            as_organization_token=True,
         )
         return Response(ProjectMembershipSerializer(project_membership).data)
 
     def perform_destroy(self, instance):
         remove_project_member(
             project_membership=instance,
-            actor_user=_require_api_actor(self.request),
-            actor_organization=self.get_organization(),
+            as_organization_token=True,
         )

@@ -759,7 +759,7 @@ MEMBERSHIP_CREATE_RESPONSE_EXAMPLE = OpenApiExample(
 
 MEMBERSHIP_UPDATE_REQUEST_EXAMPLE = OpenApiExample(
     "Update member role",
-    value={"role": "owner"},
+    value={"role": "member"},
     request_only=True,
 )
 
@@ -767,11 +767,11 @@ MEMBERSHIP_UPDATE_RESPONSE_EXAMPLE = OpenApiExample(
     "Updated member",
     value={
         "id": 37756,
-        "role": "owner",
+        "role": "member",
         "email": "user@example.com",
         "date_invited": "2026-06-29T10:16:53.085248Z",
-        "date_joined": None,
-        "is_invited": True,
+        "date_joined": "2026-06-30T08:12:04.441201Z",
+        "is_invited": False,
     },
     response_only=True,
 )

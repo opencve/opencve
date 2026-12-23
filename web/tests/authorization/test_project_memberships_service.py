@@ -166,3 +166,33 @@ def test_project_admin_can_remove_member(
     )
 
     assert not ProjectMembership.objects.filter(pk=viewer_pm.pk).exists()
+
+
+@pytest.mark.django_db
+def test_add_project_member_as_organization_token_skips_actor_permission(
+    create_user, create_organization, create_project
+):
+    """Organization tokens can add project members without a user actor."""
+    owner = create_user(username="owner")
+    new_member = create_user(username="newbie")
+    org = create_organization(name="org1", user=owner)
+    newbie_m = Membership.objects.create(
+        user=new_member,
+        organization=org,
+        role=Membership.MEMBER,
+        date_invited=now(),
+        date_joined=now(),
+    )
+    project = create_project(name="project1", organization=org)
+
+    pm = add_project_member(
+        project=project,
+        membership=newbie_m,
+        role=PROJECT_VIEWER,
+        as_organization_token=True,
+    )
+
+    assert pm.role == PROJECT_VIEWER
+    assert ProjectMembership.objects.filter(
+        project=project, membership=newbie_m
+    ).exists()

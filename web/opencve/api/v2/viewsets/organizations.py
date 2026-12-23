@@ -1,5 +1,7 @@
+from django.db import IntegrityError, transaction
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from opencve.api.v2.scopes import APIScope
@@ -38,6 +40,7 @@ from organizations.services.memberships import (
     remove_member,
     update_member_role,
 )
+from organizations.utils import is_organization_name_unique_violation
 
 
 @extend_schema(tags=[ORGANIZATIONS_TAG])
@@ -88,6 +91,17 @@ class OrganizationViewSet(
         if self.action in ("partial_update", "update"):
             return OrganizationWriteSerializer
         return OrganizationSerializer
+
+    def perform_update(self, serializer):
+        try:
+            with transaction.atomic():
+                serializer.save()
+        except IntegrityError as exc:
+            if is_organization_name_unique_violation(exc):
+                raise ValidationError(
+                    {"name": ["This organization name is not available."]}
+                ) from exc
+            raise
 
 
 @extend_schema(parameters=ORG_PATH_PARAMS, tags=[MEMBERS_TAG])
@@ -148,6 +162,7 @@ class OrganizationMemberViewSet(
             email=serializer.validated_data["email"],
             role=serializer.validated_data["role"],
             request=request,
+            as_organization_token=True,
         )
         return Response(
             MembershipSerializer(membership).data,
@@ -161,11 +176,15 @@ class OrganizationMemberViewSet(
         membership = update_member_role(
             membership=membership,
             role=serializer.validated_data["role"],
+            as_organization_token=True,
         )
         return Response(MembershipSerializer(membership).data)
 
     def perform_destroy(self, instance):
-        remove_member(membership=instance)
+        remove_member(
+            membership=instance,
+            as_organization_token=True,
+        )
 
 
 @extend_schema(parameters=ORG_PATH_PARAMS, tags=[AUDIT_LOGS_TAG])
