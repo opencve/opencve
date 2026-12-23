@@ -6,6 +6,7 @@ from rest_framework.exceptions import ValidationError
 
 from organizations.models import Membership
 from organizations.services.memberships import (
+    ORG_TOKEN_MEMBER_ONLY_MESSAGE,
     generate_invitation_key,
     invite_member,
     remove_member,
@@ -366,3 +367,90 @@ def test_remove_member_pending_signup_invitation(
 
     assert not Membership.objects.filter(pk=membership.pk).exists()
     mock_send_signup_invitation.assert_called_once()
+
+
+@patch("organizations.services.memberships.send_organization_signup_invitation_email")
+@pytest.mark.django_db
+def test_invite_member_as_organization_token_rejects_owner(
+    mock_send_signup_invitation, create_user, create_organization
+):
+    """Organization tokens cannot invite an owner."""
+    owner = create_user(username="owner", email="owner@example.com")
+    organization = create_organization(name="acme", user=owner)
+
+    with pytest.raises(ValidationError, match=ORG_TOKEN_MEMBER_ONLY_MESSAGE):
+        invite_member(
+            organization=organization,
+            email="newowner@example.com",
+            role=Membership.OWNER,
+            as_organization_token=True,
+        )
+
+    mock_send_signup_invitation.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_update_member_role_as_organization_token_rejects_owner_promotion(
+    create_user, create_organization
+):
+    """Organization tokens cannot promote a member to owner."""
+    owner = create_user(username="owner")
+    organization = create_organization(name="acme", user=owner)
+    member = create_user(username="member", email="member@example.com")
+    membership = Membership.objects.create(
+        user=member,
+        organization=organization,
+        role=Membership.MEMBER,
+        date_joined=now(),
+    )
+
+    with pytest.raises(ValidationError, match=ORG_TOKEN_MEMBER_ONLY_MESSAGE):
+        update_member_role(
+            membership=membership,
+            role=Membership.OWNER,
+            as_organization_token=True,
+        )
+
+    membership.refresh_from_db()
+    assert membership.role == Membership.MEMBER
+
+
+@pytest.mark.django_db
+def test_remove_member_as_organization_token_rejects_admin(
+    create_user, create_organization
+):
+    """Organization tokens cannot remove an admin."""
+    owner = create_user(username="owner")
+    organization = create_organization(name="acme", user=owner)
+    admin = create_user(username="admin", email="admin@example.com")
+    membership = Membership.objects.create(
+        user=admin,
+        organization=organization,
+        role=Membership.ADMIN,
+        date_joined=now(),
+    )
+
+    with pytest.raises(ValidationError, match=ORG_TOKEN_MEMBER_ONLY_MESSAGE):
+        remove_member(membership=membership, as_organization_token=True)
+
+    assert Membership.objects.filter(pk=membership.pk).exists()
+
+
+@pytest.mark.django_db
+def test_remove_member_as_organization_token_allows_member(
+    create_user, create_organization
+):
+    """Organization tokens can remove a regular member."""
+    owner = create_user(username="owner")
+    organization = create_organization(name="acme", user=owner)
+    member = create_user(username="member", email="member@example.com")
+    membership = Membership.objects.create(
+        user=member,
+        organization=organization,
+        role=Membership.MEMBER,
+        date_joined=now(),
+    )
+
+    remove_member(membership=membership, as_organization_token=True)
+
+    assert not Membership.objects.filter(pk=membership.pk).exists()

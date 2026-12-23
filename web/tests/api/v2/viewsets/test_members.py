@@ -6,7 +6,10 @@ from django.test import override_settings
 from django.utils.timezone import now
 
 from organizations.models import Membership, OrganizationAPIToken
-from organizations.services.memberships import invite_member
+from organizations.services.memberships import (
+    ORG_TOKEN_MEMBER_ONLY_MESSAGE,
+    invite_member,
+)
 from projects.models import ProjectMembership
 from tests.api.v2.conftest import (
     assert_v2_error,
@@ -168,7 +171,7 @@ def test_patch_last_owner_demotion(client, write_token, api_context):
     assert_v2_error(
         response,
         "validation_error",
-        message="You cannot demote the only owner of the organization.",
+        message=ORG_TOKEN_MEMBER_ONLY_MESSAGE,
     )
 
 
@@ -197,7 +200,7 @@ def test_patch_last_owner_demotion_with_pending_owner_invite(
     assert_v2_error(
         response,
         "validation_error",
-        message="You cannot demote the only owner of the organization.",
+        message=ORG_TOKEN_MEMBER_ONLY_MESSAGE,
     )
 
 
@@ -217,7 +220,7 @@ def test_patch_pending_invitation_role_change(
 
     response = client.patch(
         member_detail_url(str(membership.id)),
-        data=json.dumps({"role": Membership.OWNER}),
+        data=json.dumps({"role": Membership.MEMBER}),
         content_type="application/json",
         **bearer(write_token),
     )
@@ -231,7 +234,7 @@ def test_patch_pending_invitation_role_change(
 
 @pytest.mark.django_db
 def test_patch_member_to_owner(client, write_token, create_user, api_context):
-    """Promote an active member to owner."""
+    """Reject promoting an active member to owner with an organization token."""
     _user, organization, _create_token = api_context
     member = create_user(username="member", email="member@example.com")
     membership = Membership.objects.create(
@@ -248,10 +251,13 @@ def test_patch_member_to_owner(client, write_token, create_user, api_context):
         **bearer(write_token),
     )
 
-    assert response.status_code == 200
-    assert response.json()["role"] == Membership.OWNER
+    assert_v2_error(
+        response,
+        "validation_error",
+        message=ORG_TOKEN_MEMBER_ONLY_MESSAGE,
+    )
     membership.refresh_from_db()
-    assert membership.role == Membership.OWNER
+    assert membership.role == Membership.MEMBER
 
 
 @pytest.mark.django_db
@@ -289,7 +295,7 @@ def test_delete_last_owner(client, write_token, api_context):
     assert_v2_error(
         response,
         "validation_error",
-        message="Cannot remove the last owner.",
+        message=ORG_TOKEN_MEMBER_ONLY_MESSAGE,
     )
 
 
@@ -298,7 +304,7 @@ def test_delete_last_owner(client, write_token, api_context):
 def test_delete_pending_owner_invitation(
     mock_send_invitation, client, write_token, create_user, api_context
 ):
-    """Allow deleting a pending owner invitation."""
+    """Reject deleting a pending owner invitation with an organization token."""
     _user, organization, _create_token = api_context
     create_user(username="invited", email="invited@example.com")
     membership = invite_member(
@@ -312,8 +318,12 @@ def test_delete_pending_owner_invitation(
         **bearer(write_token),
     )
 
-    assert response.status_code == 204
-    assert not Membership.objects.filter(pk=membership.pk).exists()
+    assert_v2_error(
+        response,
+        "validation_error",
+        message=ORG_TOKEN_MEMBER_ONLY_MESSAGE,
+    )
+    assert Membership.objects.filter(pk=membership.pk).exists()
     mock_send_invitation.assert_not_called()
 
 
@@ -714,10 +724,10 @@ def test_patch_project_member_id_from_other_project_returns_404(
 
 
 @pytest.mark.django_db
-def test_list_project_members_without_project_access_returns_403(
+def test_list_project_members_when_creator_lacks_project_access(
     client, api_context, create_project, create_user, create_org_token
 ):
-    """Reject list when the token creator has no access to the project."""
+    """List project members even when the token creator has no project access."""
     _owner, organization, _factory = api_context
     create_project(name="prod", organization=organization)
     outsider = create_user(username="outsider", email="outsider@example.com")
@@ -735,15 +745,15 @@ def test_list_project_members_without_project_access_returns_403(
 
     response = client.get(project_members_url(), **bearer(token_string))
 
-    assert response.status_code == 403
-    assert response.json()["error"]["code"] in ("permission_denied", "error")
+    assert response.status_code == 200
+    assert response.json()["count"] == 0
 
 
 @pytest.mark.django_db
-def test_add_project_member_contributor_without_manage_permission(
+def test_add_project_member_when_creator_lacks_manage_permission(
     client, api_context, create_project, create_user, create_org_token
 ):
-    """Reject create when the token creator lacks project.members.manage."""
+    """Add a project member even when the token creator is only a contributor."""
     _owner, organization, _factory = api_context
     project = create_project(name="prod", organization=organization)
     contributor = create_user(username="contrib", email="contrib@example.com")
@@ -781,18 +791,17 @@ def test_add_project_member_contributor_without_manage_permission(
         **bearer(token_string),
     )
 
-    assert_v2_error(
-        response,
-        "validation_error",
-        message="You do not have permission to manage project members.",
-    )
+    assert response.status_code == 201
+    assert ProjectMembership.objects.filter(
+        project=project, membership=newbie_m, role=ProjectMembership.VIEWER
+    ).exists()
 
 
 @pytest.mark.django_db
-def test_patch_own_project_role_rejected(
+def test_patch_creator_project_role_allowed(
     client, api_context, create_project, create_user
 ):
-    """Reject PATCH when a project admin tries to change their own project role."""
+    """Allow PATCH of the creator project role because the token is not that user."""
     _owner, organization, create_token_factory = api_context
     project = create_project(name="prod", organization=organization)
     admin_user = create_user(username="padmin", email="padmin@example.com")
@@ -820,18 +829,16 @@ def test_patch_own_project_role_rejected(
         **bearer(token_string),
     )
 
-    assert_v2_error(
-        response,
-        "validation_error",
-        message="You cannot change your own project role.",
-    )
+    assert response.status_code == 200
+    project_membership.refresh_from_db()
+    assert project_membership.role == ProjectMembership.VIEWER
 
 
 @pytest.mark.django_db
-def test_delete_own_project_membership_rejected(
+def test_delete_creator_project_membership_allowed(
     client, api_context, create_project, create_user
 ):
-    """Reject DELETE when a project admin tries to remove themselves from the project."""
+    """Allow DELETE of the creator project membership; the token is not that user."""
     _owner, organization, create_token_factory = api_context
     project = create_project(name="prod", organization=organization)
     admin_user = create_user(username="padmin", email="padmin@example.com")
@@ -857,21 +864,25 @@ def test_delete_own_project_membership_rejected(
         **bearer(token_string),
     )
 
-    assert_v2_error(
-        response,
-        "validation_error",
-        message="You cannot remove yourself from the project this way.",
-    )
+    assert response.status_code == 204
+    assert not ProjectMembership.objects.filter(pk=project_membership.pk).exists()
 
 
 @pytest.mark.django_db
-def test_project_members_post_without_api_actor_returns_403(
-    client, api_context, create_org_token, create_project
+def test_project_members_post_without_api_actor_succeeds(
+    client, api_context, create_org_token, create_project, create_user
 ):
-    """Reject write operations when the token has no associated user."""
+    """Allow project member writes when the token has no associated user."""
     _user, organization, _create_token = api_context
     create_project(name="prod", organization=organization)
-    owner_membership = organization.membership_set.get(user=_user)
+    member = create_user(username="member", email="member@example.com")
+    org_membership = Membership.objects.create(
+        user=member,
+        organization=organization,
+        role=Membership.MEMBER,
+        date_invited=now(),
+        date_joined=now(),
+    )
     token_string = create_org_token(
         created_by=None,
         access_mode=OrganizationAPIToken.AccessMode.WRITE,
@@ -881,7 +892,7 @@ def test_project_members_post_without_api_actor_returns_403(
         project_members_url(),
         data=json.dumps(
             {
-                "membership_id": owner_membership.pk,
+                "membership_id": org_membership.pk,
                 "role": ProjectMembership.CONTRIBUTOR,
             }
         ),
@@ -889,12 +900,12 @@ def test_project_members_post_without_api_actor_returns_403(
         **bearer(token_string),
     )
 
-    assert_v2_error(
-        response,
-        "permission_denied",
-        status_code=403,
-        message="This token has no associated user for authorization.",
-    )
+    assert response.status_code == 201
+    assert ProjectMembership.objects.filter(
+        project__name="prod",
+        membership=org_membership,
+        role=ProjectMembership.CONTRIBUTOR,
+    ).exists()
 
 
 @pytest.mark.django_db
@@ -991,3 +1002,127 @@ def test_project_members_missing_projects_read_scope_returns_403(
         status_code=403,
         required_scope="projects:read",
     )
+
+
+@patch("organizations.services.memberships.send_organization_invitation_email")
+@pytest.mark.django_db
+def test_invite_owner_rejected_for_organization_token(
+    mock_send_invitation, client, write_token, create_user
+):
+    """Reject inviting an owner with an organization token."""
+    create_user(username="invitee", email="invitee@example.com")
+
+    response = client.post(
+        members_url(),
+        data=json.dumps({"email": "invitee@example.com", "role": Membership.OWNER}),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert_v2_error(
+        response,
+        "validation_error",
+        message=ORG_TOKEN_MEMBER_ONLY_MESSAGE,
+    )
+    mock_send_invitation.assert_not_called()
+
+
+@patch("organizations.services.memberships.send_organization_signup_invitation_email")
+@pytest.mark.django_db
+def test_invite_admin_rejected_for_organization_token(
+    mock_send_signup_invitation, client, write_token
+):
+    """Reject inviting an admin with an organization token."""
+    response = client.post(
+        members_url(),
+        data=json.dumps({"email": "admin@example.com", "role": Membership.ADMIN}),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert_v2_error(
+        response,
+        "validation_error",
+        message=ORG_TOKEN_MEMBER_ONLY_MESSAGE,
+    )
+    mock_send_signup_invitation.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_delete_admin_rejected_for_organization_token(
+    client, write_token, create_user, api_context
+):
+    """Reject removing an admin with an organization token."""
+    _user, organization, _create_token = api_context
+    admin = create_user(username="admin", email="admin@example.com")
+    membership = Membership.objects.create(
+        user=admin,
+        organization=organization,
+        role=Membership.ADMIN,
+        date_joined=now(),
+    )
+
+    response = client.delete(
+        member_detail_url(str(membership.id)),
+        **bearer(write_token),
+    )
+
+    assert_v2_error(
+        response,
+        "validation_error",
+        message=ORG_TOKEN_MEMBER_ONLY_MESSAGE,
+    )
+    assert Membership.objects.filter(pk=membership.pk).exists()
+
+
+@patch("organizations.services.memberships.send_organization_signup_invitation_email")
+@pytest.mark.django_db
+def test_org_members_post_without_api_actor_succeeds(
+    mock_send_signup_invitation, client, api_context, create_org_token
+):
+    """Allow organization member writes when the token has no associated user."""
+    token_string = create_org_token(
+        created_by=None,
+        access_mode=OrganizationAPIToken.AccessMode.WRITE,
+    )
+
+    response = client.post(
+        members_url(),
+        data=json.dumps({"email": "newuser@example.com", "role": Membership.MEMBER}),
+        content_type="application/json",
+        **bearer(token_string),
+    )
+
+    assert response.status_code == 201
+    mock_send_signup_invitation.assert_called_once()
+
+
+@patch("organizations.services.memberships.send_organization_signup_invitation_email")
+@pytest.mark.django_db
+def test_org_members_post_when_creator_left_succeeds(
+    mock_send_signup_invitation, client, api_context, create_org_token, create_user
+):
+    """Allow organization member writes after the token creator has left."""
+    _user, organization, _create_token = api_context
+    former = create_user(username="former", email="former@example.com")
+    membership = Membership.objects.create(
+        user=former,
+        organization=organization,
+        role=Membership.ADMIN,
+        date_joined=now(),
+    )
+    token_string = create_org_token(
+        created_by=former,
+        access_mode=OrganizationAPIToken.AccessMode.WRITE,
+    )
+    membership.delete()
+
+    response = client.post(
+        members_url(),
+        data=json.dumps({"email": "newuser@example.com", "role": Membership.MEMBER}),
+        content_type="application/json",
+        **bearer(token_string),
+    )
+
+    assert response.status_code == 201
+    mock_send_signup_invitation.assert_called_once()
