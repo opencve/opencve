@@ -630,6 +630,28 @@ def test_build_notifications_cache_ignores_invalid_ids_and_actions():
     ]
 
 
+def test_build_notifications_cache_normalizes_ids_before_the_uuid_cast():
+    """Forms Python accepts but Postgres rejects are sent in canonical form."""
+    mock_hook = MagicMock()
+    mock_hook.get_records.return_value = []
+    action_items = [
+        {
+            "actions": [
+                {"type": "send_notification", "value": f"urn:uuid:{NOTIF_1}"},
+                {"type": "send_notification", "value": "{" + NOTIF_1 + "}"},
+                {"type": "send_notification", "value": NOTIF_2.replace("-", "")},
+                {"type": "send_notification", "value": NOTIF_2.upper()},
+            ]
+        }
+    ]
+
+    build_notifications_cache(mock_hook, action_items)
+
+    assert set(
+        mock_hook.get_records.call_args.kwargs["parameters"]["notification_ids"]
+    ) == {NOTIF_1, NOTIF_2}
+
+
 def test_build_notifications_cache_skips_query_when_only_invalid_ids():
     mock_hook = MagicMock()
     action_items = [{"actions": [{"type": "send_notification", "value": "notif-1"}]}]

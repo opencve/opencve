@@ -81,13 +81,13 @@ def _is_real_number(value):
 
 
 def _is_uuid(value):
+    # Only the canonical form: uuid.UUID() also parses forms Postgres rejects
     if not isinstance(value, str):
         return False
     try:
-        uuid.UUID(value)
+        return str(uuid.UUID(value)) == value.lower()
     except ValueError:
         return False
-    return True
 
 
 def _validate_cvss_gte(value):

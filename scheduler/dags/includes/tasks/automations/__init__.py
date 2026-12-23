@@ -888,26 +888,32 @@ def build_report_notification_payload(**context):
     return True
 
 
-def _is_uuid(value):
+def _canonical_uuid(value):
+    # Python parses forms Postgres rejects (e.g. "urn:uuid:..."), so normalize
+    # before the value reaches a uuid[] cast
+    if not isinstance(value, str):
+        return None
     try:
-        uuid.UUID(str(value))
-    except (TypeError, ValueError, AttributeError):
-        return False
-    return True
+        return str(uuid.UUID(value))
+    except ValueError:
+        return None
 
 
 def build_notifications_cache(postgres_hook, action_items):
     """
     Build a cache of notifications to avoid multiple SQL queries.
     """
-    notification_ids = {
-        str(action["value"])
-        for item in action_items
-        for action in item.get("actions", [])
-        if isinstance(action, dict)
-        and action.get("type") == "send_notification"
-        and _is_uuid(action.get("value"))
-    }
+    notification_ids = set()
+    for item in action_items:
+        for action in item.get("actions", []):
+            if not isinstance(action, dict):
+                continue
+            if action.get("type") != "send_notification":
+                continue
+            notification_id = _canonical_uuid(action.get("value"))
+            if notification_id:
+                notification_ids.add(notification_id)
+
     if not notification_ids:
         return {}
     records = postgres_hook.get_records(

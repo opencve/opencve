@@ -197,6 +197,10 @@ def test_validate_conditions_tree_rejects_invalid_nodes(node, message):
             "value": "00000000-0000-0000-0000-000000000002",
             "username": "john",
         },
+        {
+            "type": "send_notification",
+            "value": "0E2FA5B5-BF9E-4274-BD6D-A0603EEE3021",
+        },
         {"type": "change_status", "value": "pending_review", "label": "Pending"},
         {"type": "generate_report", "value": True},
     ],
@@ -215,6 +219,24 @@ def test_validate_automation_configuration_accepts_valid_actions(action):
         ("send_notification", "must be an object"),
         ({"type": "send_notification", "value": "notif-1"}, "valid identifier"),
         ({"type": "send_notification", "value": None}, "valid identifier"),
+        (
+            {
+                "type": "send_notification",
+                "value": "urn:uuid:0e2fa5b5-bf9e-4274-bd6d-a0603eee3021",
+            },
+            "valid identifier",
+        ),
+        (
+            {
+                "type": "send_notification",
+                "value": "{0e2fa5b5-bf9e-4274-bd6d-a0603eee3021}",
+            },
+            "valid identifier",
+        ),
+        (
+            {"type": "assign_user", "value": "0e2fa5b5bf9e4274bd6da0603eee3021"},
+            "valid identifier",
+        ),
         ({"type": "assign_user", "value": 42}, "valid identifier"),
         (
             {
