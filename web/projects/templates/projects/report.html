@@ -59,7 +59,7 @@
                     </p>
                 </div>
                 <div class="callout callout-note">
-                    {{ object.report.ai_summary|safe|linebreaksbr }}
+                    {{ object.report.ai_summary|sanitize_ai_summary|linebreaksbr }}
                 </div>
             </div>
         </div>

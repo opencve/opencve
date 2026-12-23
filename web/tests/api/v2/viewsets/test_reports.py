@@ -92,6 +92,27 @@ def test_detail_includes_cves_and_ai_summary(
 
 
 @pytest.mark.django_db
+def test_detail_ai_summary_escapes_html(
+    client, api_context, write_token, create_project
+):
+    """Only <strong> tags survive in the LLM generated summary."""
+    _user, organization, _create_token = api_context
+    project = create_project(name="prod", organization=organization)
+    report = Report.objects.create(
+        project=project,
+        day=date.today(),
+        ai_summary="<strong>CVE-2026-1</strong> <img src=x onerror=alert(1)>",
+    )
+
+    response = client.get(report_detail_url(report.id), **bearer(write_token))
+
+    assert response.status_code == 200
+    assert response.json()["ai_summary"] == {
+        "html": "<strong>CVE-2026-1</strong> &lt;img src=x onerror=alert(1)&gt;",
+    }
+
+
+@pytest.mark.django_db
 def test_detail_ai_summary_null_when_missing(
     client, api_context, write_token, create_project
 ):

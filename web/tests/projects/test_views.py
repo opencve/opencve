@@ -1184,6 +1184,42 @@ def test_reports_view_filter_by_period(
 
 
 @override_settings(ENABLE_ONBOARDING=False)
+def test_report_view_escapes_ai_summary(
+    create_organization, create_user, create_project, auth_client
+):
+    """Only <strong> tags are rendered from the LLM generated summary."""
+    user = create_user()
+    org = create_organization(name="org1", user=user)
+    project = create_project(name="project1", organization=org)
+    report = Report.objects.create(
+        project=project,
+        day=date.today(),
+        ai_summary=(
+            "<strong>CVE-2026-1</strong>\n"
+            '<strong onclick="x()">a</strong><script>window.__xss</script>'
+        ),
+    )
+
+    response = auth_client(user).get(
+        reverse(
+            "report",
+            kwargs={
+                "org_name": "org1",
+                "project_name": "project1",
+                "report_id": report.id,
+            },
+        )
+    )
+
+    content = response.content.decode()
+    assert response.status_code == 200
+    assert "<strong>CVE-2026-1</strong><br>" in content
+    assert "&lt;strong onclick=&quot;x()&quot;&gt;a</strong>" in content
+    assert "<script>window.__xss" not in content
+    assert "&lt;script&gt;window.__xss&lt;/script&gt;" in content
+
+
+@override_settings(ENABLE_ONBOARDING=False)
 def test_report_view_requires_authentication(
     client, create_organization, create_user, create_project
 ):
