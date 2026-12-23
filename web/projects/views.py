@@ -1998,9 +1998,6 @@ class AutomationExecutionDrawerView(
                 "results": results,
                 "cves_table_data": cves_table_data,
                 "impact_chart_data": impact_chart_data,
-                "impact_chart_data_json": (
-                    json.dumps(impact_chart_data) if impact_chart_data else "null"
-                ),
             },
         )
 

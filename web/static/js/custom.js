@@ -4257,6 +4257,13 @@ $(document).ready(function() {
     
     var actionTypes = {};
 
+    // Stored configuration values are user-controlled and concatenated into HTML
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, function(c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+
     actionTypes.send_notification = allActionTypes.send_notification;
     if (typeof automationTriggerType === 'undefined' || automationTriggerType !== 'report') {
       actionTypes.assign_user = allActionTypes.assign_user;
@@ -4426,21 +4433,21 @@ $(document).ready(function() {
             html += '<select class="form-control condition-value select2" style="display:inline-block;width:200px;margin:0 5px;" required><option value="">Select...</option>';
             if (typeof automationOptions !== 'undefined' && automationOptions[conditionDef.options])
               automationOptions[conditionDef.options].forEach(function(option) {
-                html += '<option value="' + option.id + '"' + (parsedValue.status && parsedValue.status === option.id ? ' selected' : '') + '>' + option.name + '</option>';
+                html += '<option value="' + escapeHtml(option.id) + '"' + (parsedValue.status && parsedValue.status === option.id ? ' selected' : '') + '>' + escapeHtml(option.name) + '</option>';
               });
             html += '</select>';
           } else if (placeholder === 'value') {
             if (conditionDef.input === 'cvss_composite') {
-              html += '<input type="number" class="form-control condition-value" style="display:inline-block;width:80px;margin:0 5px;" min="' + (conditionDef.min || 0) + '" max="' + (conditionDef.max || 10) + '" step="' + (conditionDef.step || 0.1) + '" value="' + (parsedValue.value != null ? parsedValue.value : conditionDef.min || 0) + '" required>';
+              html += '<input type="number" class="form-control condition-value" style="display:inline-block;width:80px;margin:0 5px;" min="' + (conditionDef.min || 0) + '" max="' + (conditionDef.max || 10) + '" step="' + (conditionDef.step || 0.1) + '" value="' + escapeHtml(parsedValue.value != null ? parsedValue.value : conditionDef.min || 0) + '" required>';
             } else if (conditionDef.input === 'number') {
-              html += '<input type="number" class="form-control condition-value" style="display:inline-block;width:80px;margin:0 5px;" min="' + (conditionDef.min || 0) + '" max="' + (conditionDef.max || 10) + '" step="' + (conditionDef.step || 0.1) + '" value="' + (parsedValue.value != null ? parsedValue.value : conditionDef.min || 0) + '" required>';
+              html += '<input type="number" class="form-control condition-value" style="display:inline-block;width:80px;margin:0 5px;" min="' + (conditionDef.min || 0) + '" max="' + (conditionDef.max || 10) + '" step="' + (conditionDef.step || 0.1) + '" value="' + escapeHtml(parsedValue.value != null ? parsedValue.value : conditionDef.min || 0) + '" required>';
             } else if (conditionDef.input === 'text') {
-              html += '<input type="text" class="form-control condition-value" style="display:inline-block;width:200px;margin:0 5px;" placeholder="' + (conditionDef.placeholder || '') + '" value="' + (parsedValue.value || '') + '" required>';
+              html += '<input type="text" class="form-control condition-value" style="display:inline-block;width:200px;margin:0 5px;" placeholder="' + (conditionDef.placeholder || '') + '" value="' + escapeHtml(parsedValue.value || '') + '" required>';
             } else if (conditionDef.input === 'select') {
               html += '<select class="form-control condition-value select2" style="display:inline-block;width:200px;margin:0 5px;" required><option value="">Select...</option>';
               if (typeof automationOptions !== 'undefined' && automationOptions[conditionDef.options])
                 automationOptions[conditionDef.options].forEach(function(option) {
-                  html += '<option value="' + option.id + '"' + (parsedValue.value && parsedValue.value === option.id ? ' selected' : '') + '>' + option.name + '</option>';
+                  html += '<option value="' + escapeHtml(option.id) + '"' + (parsedValue.value && parsedValue.value === option.id ? ' selected' : '') + '>' + escapeHtml(option.name) + '</option>';
                 });
               html += '</select>';
             }
@@ -4484,7 +4491,7 @@ $(document).ready(function() {
           html += '<select class="form-control action-value select2" style="display:inline-block;width:200px;margin:0 5px;" required><option value="">Select...</option>';
           if (typeof automationOptions !== 'undefined' && automationOptions[actionDef.options])
             automationOptions[actionDef.options].forEach(function(option) {
-              html += '<option value="' + option.id + '"' + (value && value === option.id ? ' selected' : '') + '>' + option.name + '</option>';
+              html += '<option value="' + escapeHtml(option.id) + '"' + (value && value === option.id ? ' selected' : '') + '>' + escapeHtml(option.name) + '</option>';
             });
           html += '</select>';
         }

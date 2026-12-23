@@ -207,7 +207,7 @@
 </form>
 
 <script>
-var automationData = {{ automation_data_json|safe }};
+var automationData = JSON.parse("{{ automation_data_json|escapejs }}");
 var automationOptions = {
     notifications: [{% for n in notifications %}{id: "{{ n.id }}", name: "{{ n.name|escapejs }}"}{% if not forloop.last %},{% endif %}{% endfor %}],
     users: [{% for u in organization_members %}{id: "{{ u.id }}", name: "{{ u.username|escapejs }}"}{% if not forloop.last %},{% endif %}{% endfor %}],
