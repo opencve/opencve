@@ -49,3 +49,10 @@ def test_validate_project_name_exclude_project_allows_same_name(
     project = create_project(name="prod", organization=organization)
 
     validate_project_name("prod", organization=organization, exclude_project=project)
+
+
+@pytest.mark.parametrize("name", ["ITO/CSI", "foo_bar"])
+def test_validate_project_name_rejects_invalid_slug(name):
+    """Reject project names that do not match the slug validator."""
+    with pytest.raises(ValidationError, match="Special characters"):
+        validate_project_name(name)
