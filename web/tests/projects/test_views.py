@@ -5558,7 +5558,10 @@ def test_automations_execution_drawer_view_with_impact_summary(
     assert response.status_code == 200
     assert response.context["impact_chart_data"] == impact
     assert response.context["cves_table_data"] == cves_table
-    assert json.loads(response.context["impact_chart_data_json"]) == impact
+    assert (
+        '<script id="drawer-impact-chart-data" type="application/json">'
+        in response.content.decode()
+    )
 
 
 @override_settings(ENABLE_ONBOARDING=False)
@@ -5591,8 +5594,121 @@ def test_automations_execution_drawer_view_null_impact_summary(
     )
     assert response.status_code == 200
     assert response.context["impact_chart_data"] is None
-    assert response.context["impact_chart_data_json"] == "null"
+    assert "drawer-impact-chart-data" not in response.content.decode()
     assert response.context["cves_table_data"] == []
+
+
+XSS_PAYLOAD = "</script><script>window.__xss=1</script>"
+
+
+@override_settings(ENABLE_ONBOARDING=False)
+def test_automation_configuration_view_escapes_stored_configuration(
+    create_organization, create_user, create_project, create_automation, auth_client
+):
+    """A stored string cannot close the inline script of the configuration page."""
+    user = create_user()
+    org = create_organization(name="org1", user=user)
+    project = create_project(name="project1", organization=org)
+    create_automation(
+        name="my-alert",
+        project=project,
+        configuration={
+            "triggers": ["cve_enters_project"],
+            "conditions": {
+                "operator": "OR",
+                "children": [{"type": "vendor_equals", "value": XSS_PAYLOAD}],
+            },
+            "actions": [],
+            "note": XSS_PAYLOAD,
+        },
+    )
+
+    response = auth_client(user).get(
+        reverse(
+            "automation_configuration",
+            kwargs={
+                "org_name": "org1",
+                "project_name": "project1",
+                "automation": "my-alert",
+            },
+        )
+    )
+
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert XSS_PAYLOAD not in content
+    assert "\\u003C/script\\u003E\\u003Cscript\\u003Ewindow.__xss" in content
+
+
+@override_settings(ENABLE_ONBOARDING=False)
+def test_automation_create_view_escapes_posted_configuration(
+    create_organization, create_user, create_project, auth_client
+):
+    """A rejected POST re-renders the posted configuration without breaking out."""
+    user = create_user()
+    org = create_organization(name="org1", user=user)
+    create_project(name="project1", organization=org)
+    config = {
+        "triggers": ["cve_enters_project"],
+        "conditions": {"operator": "OR", "children": []},
+        "actions": [],
+        "note": XSS_PAYLOAD,
+    }
+
+    response = auth_client(user).post(
+        reverse(
+            "create_automation",
+            kwargs={
+                "org_name": "org1",
+                "project_name": "project1",
+                "trigger_type": "alert",
+            },
+        ),
+        data={
+            "name": "my-alert",
+            "trigger_type": Automation.TRIGGER_ALERT,
+            "configuration_json": json.dumps(config),
+        },
+    )
+
+    assert response.status_code == 200
+    assert XSS_PAYLOAD not in response.content.decode()
+
+
+@override_settings(ENABLE_ONBOARDING=False)
+def test_automations_execution_drawer_view_escapes_impact_summary(
+    create_organization,
+    create_user,
+    create_project,
+    create_automation,
+    create_automation_execution,
+    auth_client,
+):
+    """Vendor names from CVE data cannot close the drawer's JSON script."""
+    user = create_user()
+    org = create_organization(name="org1", user=user)
+    project = create_project(name="project1", organization=org)
+    automation = create_automation(name="my-alert", project=project)
+    execution = create_automation_execution(
+        automation=automation,
+        matched_cves_count=1,
+        impact_summary={"top_vendors": [{"name": XSS_PAYLOAD, "count": 1}]},
+    )
+
+    response = auth_client(user).get(
+        reverse(
+            "automation_execution_drawer",
+            kwargs={
+                "org_name": "org1",
+                "project_name": "project1",
+                "automation": "my-alert",
+                "execution_id": execution.id,
+            },
+        )
+    )
+
+    assert response.status_code == 200
+    assert XSS_PAYLOAD not in response.content.decode()
 
 
 # ---------------------------------------------------------------------------

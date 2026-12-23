@@ -23,7 +23,7 @@
         <div id="drawer-section-impact" class="drawer-section drawer-impact">
             <h5>Impact summary</h5>
             {% if impact_chart_data %}
-            <script type="application/json" id="drawer-impact-chart-data">{{ impact_chart_data_json|safe }}</script>
+            {{ impact_chart_data|json_script:"drawer-impact-chart-data" }}
             <div class="drawer-impact-grid">
                 <div class="drawer-impact-block">
                     <h6 class="drawer-impact-block-title">CVSS Severity Distribution</h6>
