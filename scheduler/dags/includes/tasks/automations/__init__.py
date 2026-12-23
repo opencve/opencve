@@ -53,6 +53,9 @@ from psycopg.types.json import Jsonb
 logger = logging.getLogger(__name__)
 
 AUTOMATION_IDS_UPDATE_BATCH_SIZE = 500
+# RedisJSON rejects deeply nested documents, which would fail the task for every
+# organization. The web only accepts OR > AND > condition trees (about 7 JSON levels).
+MAX_AUTOMATION_CONFIGURATION_DEPTH = 64
 # Sentinel chunk_index for a single task that processes every Redis chunk (mapping off).
 ALL_CHUNKS_INDEX = -1
 
@@ -470,6 +473,35 @@ def chunk_actions(actions_to_execute):
     return divide_list(actions_to_execute, max_map_length)
 
 
+def is_configuration_too_deep(configuration):
+    stack = [(configuration, 1)]
+    while stack:
+        value, depth = stack.pop()
+        if isinstance(value, dict):
+            children = value.values()
+        elif isinstance(value, list):
+            children = value
+        else:
+            continue
+        if depth > MAX_AUTOMATION_CONFIGURATION_DEPTH:
+            return True
+        stack.extend((child, depth + 1) for child in children)
+    return False
+
+
+def skip_too_deep_automations(records, conf_index):
+    kept = []
+    for record in records:
+        if is_configuration_too_deep(record[conf_index]):
+            logger.warning(
+                "Skipping automation %s: configuration is nested too deeply",
+                record[3],
+            )
+            continue
+        kept.append(record)
+    return kept
+
+
 @task(task_id="load_enabled_automations")
 def load_enabled_automations(**context):
     start, end = get_dates_from_context(context)
@@ -484,6 +516,7 @@ def load_enabled_automations(**context):
         sql=SQL_PROJECT_WITH_AUTOMATIONS,
         parameters={"projects": list(subscriptions.keys())},
     )
+    records = skip_too_deep_automations(records, conf_index=10)
     automations = group_automations_by_project(records, subscriptions)
     if not automations:
         raise AirflowSkipException("No automation found")
@@ -728,6 +761,7 @@ def evaluate_report_due_in_automation_timezone(**context):
         sql=SQL_REPORT_DUE_AUTOMATIONS,
         parameters={"data_interval_end": data_interval_end},
     )
+    records = skip_too_deep_automations(records, conf_index=10)
 
     if not records:
         redis_set(redis_hook, REDIS_PREFIX_REPORT_DUE_WORK_ITEMS, start, end, [])

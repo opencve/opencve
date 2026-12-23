@@ -785,3 +785,133 @@ def test_fix_migration_does_not_touch_already_correct_report_automation(
 
     report = Automation.objects.get(trigger_type="report")
     assert report.configuration == CORRECT_REPORT_CONFIGURATION
+
+
+# ---------------------------------------------------------------------------
+# Migration 0013: normalize automation conditions
+# ---------------------------------------------------------------------------
+
+
+def _load_migration_0013_module():
+    from projects import migrations as proj_migrations
+
+    path = os.path.join(
+        os.path.dirname(proj_migrations.__file__),
+        "0013_normalize_automation_conditions.py",
+    )
+    spec = importlib.util.spec_from_file_location("migration_0013", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+CVSS_31 = {"type": "cvss_gte", "value": {"value": 7, "version": "v3.1"}}
+CVSS_40 = {"type": "cvss_gte", "value": {"value": 7, "version": "v4.0"}}
+KEV = {"type": "kev_present", "value": True}
+
+
+@pytest.mark.parametrize(
+    "conditions,expected",
+    [
+        (
+            {"operator": "AND", "children": []},
+            {"operator": "OR", "children": [{"operator": "AND", "children": []}]},
+        ),
+        (
+            {"operator": "AND", "children": [CVSS_31]},
+            {
+                "operator": "OR",
+                "children": [{"operator": "AND", "children": [CVSS_31]}],
+            },
+        ),
+        (
+            {"operator": "OR", "children": [CVSS_31, CVSS_40, KEV]},
+            {
+                "operator": "OR",
+                "children": [
+                    {"operator": "AND", "children": [CVSS_31]},
+                    {"operator": "AND", "children": [CVSS_40]},
+                    {"operator": "AND", "children": [KEV]},
+                ],
+            },
+        ),
+        (
+            {
+                "operator": "OR",
+                "children": [KEV, {"operator": "AND", "children": [CVSS_31]}],
+            },
+            {
+                "operator": "OR",
+                "children": [
+                    {"operator": "AND", "children": [KEV]},
+                    {"operator": "AND", "children": [CVSS_31]},
+                ],
+            },
+        ),
+        (
+            KEV,
+            {"operator": "OR", "children": [{"operator": "AND", "children": [KEV]}]},
+        ),
+    ],
+)
+def test_normalize_conditions_rewrites_api_shapes(conditions, expected):
+    """Non-UI shapes are rewritten as an OR of AND groups."""
+    assert _load_migration_0013_module().normalize_conditions(conditions) == expected
+
+
+@pytest.mark.parametrize(
+    "conditions",
+    [
+        None,
+        {"operator": "OR", "children": []},
+        {"operator": "OR", "children": [{"operator": "AND", "children": []}]},
+        {"operator": "OR", "children": [{"operator": "AND", "children": [CVSS_31]}]},
+    ],
+)
+def test_normalize_conditions_leaves_ui_shape_unchanged(conditions):
+    """Conditions already in the UI shape need no change."""
+    assert _load_migration_0013_module().normalize_conditions(conditions) is None
+
+
+@pytest.mark.django_db
+def test_normalize_migration_updates_only_non_ui_automations(
+    create_organization, create_project, create_automation
+):
+    """Only automations with a non-UI conditions shape are rewritten."""
+    org = create_organization("org1")
+    project = create_project("proj1", org)
+    api_automation = create_automation(
+        name="api",
+        project=project,
+        configuration={
+            "conditions": {"operator": "AND", "children": [CVSS_31]},
+            "actions": [{"type": "generate_report", "value": True}],
+            "triggers": ["cve_enters_project"],
+        },
+    )
+    ui_configuration = {
+        "conditions": {
+            "operator": "OR",
+            "children": [{"operator": "AND", "children": [KEV]}],
+        },
+        "actions": [],
+    }
+    ui_automation = create_automation(
+        name="ui", project=project, configuration=ui_configuration
+    )
+    ui_updated_at = ui_automation.updated_at
+
+    _load_migration_0013_module().normalize_automation_conditions(apps, None)
+
+    api_automation.refresh_from_db()
+    assert api_automation.configuration == {
+        "conditions": {
+            "operator": "OR",
+            "children": [{"operator": "AND", "children": [CVSS_31]}],
+        },
+        "actions": [{"type": "generate_report", "value": True}],
+        "triggers": ["cve_enters_project"],
+    }
+    ui_automation.refresh_from_db()
+    assert ui_automation.configuration == ui_configuration
+    assert ui_automation.updated_at == ui_updated_at
