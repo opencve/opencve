@@ -407,11 +407,16 @@ def test_validate_automation_schedule_report_requires_fields():
 
 
 def test_validate_and_normalize_alert_clears_schedule(
-    create_organization, create_project
+    create_organization, create_project, create_notification
 ):
     """Clear schedule fields when normalizing alert automation writes."""
     org = create_organization(name="org")
     project = create_project(name="proj", organization=org)
+    notification = create_notification(name="alerts", project=project)
+    configuration = {
+        **MINIMAL_ALERT_CONFIGURATION,
+        "actions": [{"type": "send_notification", "value": str(notification.id)}],
+    }
 
     normalized = validate_and_normalize_automation_write(
         {
@@ -420,7 +425,7 @@ def test_validate_and_normalize_alert_clears_schedule(
             "frequency": Automation.FREQUENCY_DAILY,
             "schedule_timezone": "UTC",
             "schedule_time": "09:00",
-            "configuration": MINIMAL_ALERT_CONFIGURATION,
+            "configuration": configuration,
         },
         project=project,
     )
@@ -443,6 +448,10 @@ def test_validate_and_normalize_automation_write_partial_update(
         frequency=Automation.FREQUENCY_DAILY,
         schedule_timezone="UTC",
         schedule_time="09:00",
+        configuration={
+            "conditions": {"operator": "OR", "children": []},
+            "actions": [{"type": "generate_report", "value": True}],
+        },
     )
 
     normalized = validate_and_normalize_automation_write(
@@ -453,3 +462,112 @@ def test_validate_and_normalize_automation_write_partial_update(
     )
 
     assert normalized == {"schedule_time": "10:00"}
+
+
+def test_validate_automation_configuration_rejects_duplicate_assign_user():
+    """Reject more than one assign_user action."""
+    with pytest.raises(ValidationError, match="Only one assign_user"):
+        validate_automation_configuration(
+            {
+                **MINIMAL_ALERT_CONFIGURATION,
+                "actions": [
+                    {
+                        "type": "assign_user",
+                        "value": "00000000-0000-0000-0000-000000000002",
+                    },
+                    {
+                        "type": "assign_user",
+                        "value": "00000000-0000-0000-0000-000000000003",
+                    },
+                ],
+            },
+            trigger_type=Automation.TRIGGER_ALERT,
+        )
+
+
+def test_validate_automation_configuration_report_requires_generate_report():
+    """Reject report automations that do not enable generate_report."""
+    with pytest.raises(ValidationError, match="generate_report"):
+        validate_automation_configuration(
+            {
+                "conditions": {"operator": "OR", "children": []},
+                "actions": [],
+            },
+            trigger_type=Automation.TRIGGER_REPORT,
+        )
+
+
+def test_validate_and_normalize_rejects_trigger_type_change(
+    create_organization, create_project, create_automation, create_notification
+):
+    """Reject changing trigger_type after creation."""
+    org = create_organization(name="org")
+    project = create_project(name="proj", organization=org)
+    notification = create_notification(name="alerts", project=project)
+    automation = create_automation(
+        name="my-alert",
+        project=project,
+        trigger_type=Automation.TRIGGER_ALERT,
+        configuration={
+            "triggers": ["cve_enters_project"],
+            "conditions": {"operator": "OR", "children": []},
+            "actions": [{"type": "send_notification", "value": str(notification.id)}],
+        },
+    )
+
+    with pytest.raises(ValidationError) as exc:
+        validate_and_normalize_automation_write(
+            {"trigger_type": Automation.TRIGGER_REPORT},
+            project=project,
+            instance=automation,
+            partial=True,
+        )
+    assert "trigger_type" in exc.value.message_dict
+
+
+def test_validate_and_normalize_revalidates_configuration_on_partial_update(
+    create_organization, create_project, create_automation
+):
+    """Partial updates without configuration still revalidate the stored config."""
+    org = create_organization(name="org")
+    project = create_project(name="proj", organization=org)
+    automation = create_automation(
+        name="broken-report",
+        project=project,
+        trigger_type=Automation.TRIGGER_REPORT,
+        frequency=Automation.FREQUENCY_DAILY,
+        schedule_timezone="UTC",
+        schedule_time="09:00",
+        configuration={
+            "conditions": {"operator": "OR", "children": []},
+            "actions": [],
+        },
+    )
+
+    with pytest.raises(ValidationError) as exc:
+        validate_and_normalize_automation_write(
+            {"is_enabled": False},
+            project=project,
+            instance=automation,
+            partial=True,
+        )
+    assert "configuration" in exc.value.message_dict
+
+
+def test_validate_and_normalize_rejects_unknown_notification_uuid(
+    create_organization, create_project
+):
+    """Reject send_notification UUIDs that do not belong to the project."""
+    org = create_organization(name="org")
+    project = create_project(name="proj", organization=org)
+
+    with pytest.raises(ValidationError) as exc:
+        validate_and_normalize_automation_write(
+            {
+                "name": "my-alert",
+                "trigger_type": Automation.TRIGGER_ALERT,
+                "configuration": MINIMAL_ALERT_CONFIGURATION,
+            },
+            project=project,
+        )
+    assert "configuration" in exc.value.message_dict

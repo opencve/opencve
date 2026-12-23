@@ -80,12 +80,26 @@ def test_missing_audit_logs_read_scope_returns_403(
 
 @pytest.mark.django_db
 def test_list_returns_automation_entries_after_update(
-    client, api_context, write_token, create_project, create_automation
+    client,
+    api_context,
+    write_token,
+    create_project,
+    create_automation,
+    create_notification,
 ):
     """List returns audit log entries after an automation update."""
     _user, _organization, _create_token = api_context
     project = create_project(name="prod", organization=_organization)
-    create_automation(name="weekly-report", project=project)
+    notification = create_notification(name="alerts", project=project)
+    create_automation(
+        name="weekly-report",
+        project=project,
+        configuration={
+            "triggers": ["cve_enters_project"],
+            "conditions": {"operator": "OR", "children": []},
+            "actions": [{"type": "send_notification", "value": str(notification.id)}],
+        },
+    )
 
     patch_response = client.patch(
         reverse(

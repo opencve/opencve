@@ -22,14 +22,14 @@ from projects.models import (
 )
 from projects.services.automations import (
     SCHEDULE_FIELDS,
-    normalize_automation_schedule_fields,
-    validate_automation_configuration,
+    validate_and_normalize_automation_write,
     validate_automation_name,
-    validate_automation_schedule,
 )
 from projects.services.notifications import (
+    ensure_notification_can_be_enabled,
     validate_notification_name,
     validate_notification_outbound_url,
+    validate_notification_write_configuration,
 )
 from projects.services.projects import validate_project_name
 from users.models import User
@@ -153,9 +153,30 @@ class NotificationForm(forms.ModelForm):
             raise forms.ValidationError(list(exc.messages)) from exc
         return name
 
+    def clean(self):
+        data = super().clean()
+        if data.get("is_enabled") and not self.instance._state.adding:
+            try:
+                ensure_notification_can_be_enabled(self.instance, True)
+            except DjangoValidationError as exc:
+                self.add_error("is_enabled", list(exc.messages))
+        return data
+
 
 class EmailForm(NotificationForm):
     email = forms.EmailField(required=True)
+
+    def clean_email(self):
+        email = self.cleaned_data["email"]
+        try:
+            validate_notification_write_configuration(
+                "email",
+                {"email": email},
+                require_values=True,
+            )
+        except DjangoValidationError as exc:
+            raise forms.ValidationError(list(exc.messages)) from exc
+        return email
 
 
 class CveTrackerFilterForm(forms.Form):
@@ -319,7 +340,7 @@ class AutomationForm(forms.ModelForm):
 
     def clean_name(self):
         name = self.cleaned_data["name"]
-        exclude = self.instance if self.instance.pk else None
+        exclude = None if self.instance._state.adding else self.instance
         try:
             validate_automation_name(
                 name,
@@ -332,28 +353,67 @@ class AutomationForm(forms.ModelForm):
 
     def clean(self):
         data = super().clean()
-        trigger = data.get("trigger_type")
-        if not trigger:
+        trigger = data.get("trigger_type") or self._get_trigger_type()
+        if not trigger or not self.project:
             return data
 
+        configuration = data.get("configuration_json")
+        if configuration is None and "configuration" in data:
+            configuration = data.get("configuration")
+        if configuration is None:
+            return data
+
+        attrs = {
+            "name": data.get("name")
+            or self.data.get("name")
+            or getattr(self.instance, "name", None),
+            "is_enabled": data.get("is_enabled", True),
+            "trigger_type": trigger,
+            "frequency": data.get("frequency"),
+            "schedule_timezone": data.get("schedule_timezone"),
+            "schedule_time": data.get("schedule_time"),
+            "schedule_weekday": data.get("schedule_weekday"),
+            "configuration": configuration,
+        }
+        instance = None if self.instance._state.adding else self.instance
         try:
-            validate_automation_schedule(data, trigger_type=trigger)
+            normalized = validate_and_normalize_automation_write(
+                attrs,
+                project=self.project,
+                instance=instance,
+                partial=False,
+            )
         except DjangoValidationError as exc:
-            for field, messages in exc.message_dict.items():
-                for message in messages:
-                    self.add_error(field, message)
+            if hasattr(exc, "message_dict"):
+                for field, messages in exc.message_dict.items():
+                    if field == "name" and "name" in self.errors:
+                        continue
+                    target = (
+                        "configuration_json"
+                        if field == "configuration"
+                        and "configuration_json" in self.fields
+                        else field
+                    )
+                    for message in messages:
+                        self.add_error(target, message)
+            else:
+                self.add_error(None, list(exc.messages))
             return data
 
-        normalized = normalize_automation_schedule_fields(data, trigger_type=trigger)
         for field in SCHEDULE_FIELDS:
             data[field] = normalized[field]
+        if "configuration_json" in self.fields:
+            data["configuration_json"] = normalized["configuration"]
+        if "configuration" in self.fields:
+            data["configuration"] = normalized["configuration"]
+        data["trigger_type"] = normalized["trigger_type"]
         return data
 
     def _get_trigger_type(self):
         trigger = self.cleaned_data.get("trigger_type")
         if trigger:
             return trigger
-        if self.instance and self.instance.pk:
+        if self.instance and not self.instance._state.adding:
             return self.instance.trigger_type
         return self.data.get("trigger_type")
 
@@ -371,14 +431,7 @@ class AutomationForm(forms.ModelForm):
         except (json.JSONDecodeError, RecursionError):
             raise forms.ValidationError("Invalid JSON format.")
 
-        trigger_type = self._get_trigger_type()
-        try:
-            return validate_automation_configuration(
-                config,
-                trigger_type=trigger_type or Automation.TRIGGER_ALERT,
-            )
-        except DjangoValidationError as exc:
-            raise forms.ValidationError(list(exc.messages)) from exc
+        return config
 
     def save(self, commit=True):
         instance = super().save(commit=False)
@@ -435,38 +488,16 @@ class AutomationAdminForm(AutomationForm):
             self.project = self.instance.project
 
     def clean(self):
-        cleaned_data = super().clean()
+        project_id = self.data.get("project")
+        if project_id:
+            self.project = Project.objects.filter(pk=project_id).first()
+        elif not self.instance._state.adding and self.instance.project_id:
+            self.project = self.instance.project
 
-        project = cleaned_data.get("project")
-        if not project and not self.instance._state.adding and self.instance.project_id:
-            project = self.instance.project
-
-        if project:
-            self.project = project
-
-        name = cleaned_data.get("name")
-        if project and name:
-            try:
-                validate_automation_name(
-                    name,
-                    project=project,
-                    exclude_automation=self.instance if self.instance.pk else None,
-                )
-            except DjangoValidationError as exc:
-                self.add_error("name", list(exc.messages)[0])
-
-        return cleaned_data
+        return super().clean()
 
     def clean_configuration(self):
-        config = self.cleaned_data.get("configuration")
-        trigger_type = self._get_trigger_type()
-        try:
-            return validate_automation_configuration(
-                config,
-                trigger_type=trigger_type or Automation.TRIGGER_ALERT,
-            )
-        except DjangoValidationError as exc:
-            raise forms.ValidationError(list(exc.messages)) from exc
+        return self.cleaned_data.get("configuration")
 
     def save(self, commit=True):
         instance = forms.ModelForm.save(self, commit=False)
