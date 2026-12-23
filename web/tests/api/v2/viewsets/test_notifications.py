@@ -449,3 +449,82 @@ def test_missing_notifications_read_scope_returns_403(
         status_code=403,
         required_scope="notifications:read",
     )
+
+
+@pytest.mark.django_db
+def test_create_rejects_invalid_email(client, api_context, write_token, create_project):
+    """Create rejects email notifications with an invalid address."""
+    _user, organization, _create_token = api_context
+    create_project(name="prod", organization=organization)
+
+    response = client.post(
+        notification_list_url(),
+        data=json.dumps(
+            {
+                "name": "email-alerts",
+                "type": "email",
+                "configuration": {"email": "not-an-email"},
+            }
+        ),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert response.status_code == 400
+    assert "valid email" in str(response.json()["error"]["details"]).lower()
+
+
+@pytest.mark.django_db
+def test_patch_rejects_empty_email(
+    client, api_context, write_token, create_project, create_notification
+):
+    """PATCH rejects emptying the email address of a notification."""
+    _user, organization, _create_token = api_context
+    project = create_project(name="prod", organization=organization)
+    create_notification(
+        name="email-alerts",
+        project=project,
+        type="email",
+        configuration={"extras": {"email": "alerts@example.com"}},
+    )
+
+    response = client.patch(
+        notification_detail_url("email-alerts"),
+        data=json.dumps({"configuration": {"email": ""}}),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert response.status_code == 400
+
+
+@pytest.mark.django_db
+def test_patch_rejects_enabling_pending_email(
+    client, api_context, write_token, create_project, create_notification
+):
+    """PATCH cannot enable an email notification that is still pending confirmation."""
+    _user, organization, _create_token = api_context
+    project = create_project(name="prod", organization=organization)
+    create_notification(
+        name="email-alerts",
+        project=project,
+        type="email",
+        configuration={
+            "extras": {
+                "email": "alerts@example.com",
+                "confirmation_token": "pending-token",
+            }
+        },
+        is_enabled=False,
+    )
+
+    response = client.patch(
+        notification_detail_url("email-alerts"),
+        data=json.dumps({"is_enabled": True}),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert response.status_code == 400
+    notification = Notification.objects.get(name="email-alerts")
+    assert notification.is_enabled is False

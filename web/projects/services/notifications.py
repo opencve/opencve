@@ -2,6 +2,7 @@ from urllib.parse import urlparse
 import re
 
 from django.core.exceptions import ValidationError
+from django.core.validators import EmailValidator, URLValidator
 
 from opencve.utils.ssrf import UnsafeURL, validate_public_http_url
 from projects.models import Notification
@@ -26,6 +27,11 @@ NOTIFICATION_NAME_INVALID_MESSAGE = (
 )
 
 _NAME_PATTERN = re.compile(r"^[a-zA-Z0-9\-_ ]+$")
+_email_validator = EmailValidator()
+_url_validator = URLValidator()
+NOTIFICATION_PENDING_ENABLE_MESSAGE = (
+    "This notification cannot be enabled until the email address is confirmed."
+)
 
 
 def validate_notification_name(name, *, project=None, exclude_notification=None):
@@ -69,10 +75,24 @@ def normalize_configuration_input(configuration):
 def validate_notification_outbound_url(url):
     """Validate the notification outbound URL"""
     try:
+        _url_validator(url)
+    except ValidationError:
+        raise ValidationError("Enter a valid URL.")
+    try:
         validate_public_http_url(url)
     except UnsafeURL:
         raise ValidationError("This URL is not allowed.")
     return url
+
+
+def ensure_notification_can_be_enabled(notification, is_enabled):
+    """Refuse enabling a notification whose email is still pending confirmation."""
+    if not is_enabled or notification is None:
+        return
+
+    extras = (notification.configuration or {}).get("extras") or {}
+    if extras.get("confirmation_token"):
+        raise ValidationError(NOTIFICATION_PENDING_ENABLE_MESSAGE)
 
 
 def validate_notification_write_configuration(
@@ -107,12 +127,28 @@ def validate_notification_write_configuration(
                     f"Configuration key {key!r} is required for {notification_type}."
                 )
 
+    # Refuse empty values when a configuration key is present, including updates
+    for key in NOTIFICATION_REQUIRED_KEYS.get(notification_type, frozenset()):
+        if key in config and not config.get(key):
+            raise ValidationError(
+                f"Configuration key {key!r} is required for {notification_type}."
+            )
+
+    # Validate the email address
+    if "email" in config and config.get("email"):
+        if not isinstance(config["email"], str):
+            raise ValidationError("Enter a valid email address.")
+        try:
+            _email_validator(config["email"])
+        except ValidationError:
+            raise ValidationError("Enter a valid email address.")
+
     # Validate the notification outbound URL
-    if config.get("url"):
+    if "url" in config and config.get("url"):
         validate_notification_outbound_url(config["url"])
 
     # Validate the Slack webhook URL
-    if config.get("webhook_url"):
+    if "webhook_url" in config and config.get("webhook_url"):
         validate_notification_outbound_url(config["webhook_url"])
 
     # Validate the HTTP headers
