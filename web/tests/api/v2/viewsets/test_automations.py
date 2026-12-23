@@ -18,6 +18,14 @@ from tests.api.v2.conftest import (
 from tests.projects.services.conftest import MINIMAL_ALERT_CONFIGURATION
 
 
+def _alert_configuration(notification):
+    config = {
+        **MINIMAL_ALERT_CONFIGURATION,
+        "actions": [{"type": "send_notification", "value": str(notification.id)}],
+    }
+    return config
+
+
 REPORT_AUTOMATION_CONFIGURATION = {
     "actions": [{"type": "generate_report", "value": True}],
     "conditions": {
@@ -33,10 +41,13 @@ REPORT_AUTOMATION_CONFIGURATION = {
 
 
 @pytest.mark.django_db
-def test_create_rejects_reserved_name(client, api_context, write_token, create_project):
+def test_create_rejects_reserved_name(
+    client, api_context, write_token, create_project, create_notification
+):
     """Create rejects the reserved automation name 'add'."""
     _user, organization, _create_token = api_context
-    create_project(name="prod", organization=organization)
+    project = create_project(name="prod", organization=organization)
+    notification = create_notification(name="alerts", project=project)
 
     response = client.post(
         automation_list_url(),
@@ -44,7 +55,7 @@ def test_create_rejects_reserved_name(client, api_context, write_token, create_p
             {
                 "name": "add",
                 "trigger_type": Automation.TRIGGER_ALERT,
-                "configuration": MINIMAL_ALERT_CONFIGURATION,
+                "configuration": _alert_configuration(notification),
             }
         ),
         content_type="application/json",
@@ -60,11 +71,12 @@ def test_create_rejects_reserved_name(client, api_context, write_token, create_p
 
 @pytest.mark.django_db
 def test_create_rejects_invalid_name_chars(
-    client, api_context, write_token, create_project
+    client, api_context, write_token, create_project, create_notification
 ):
     """Create rejects automation names with invalid characters."""
     _user, organization, _create_token = api_context
-    create_project(name="prod", organization=organization)
+    project = create_project(name="prod", organization=organization)
+    notification = create_notification(name="alerts", project=project)
 
     response = client.post(
         automation_list_url(),
@@ -72,7 +84,7 @@ def test_create_rejects_invalid_name_chars(
             {
                 "name": "bad@name",
                 "trigger_type": Automation.TRIGGER_ALERT,
-                "configuration": MINIMAL_ALERT_CONFIGURATION,
+                "configuration": _alert_configuration(notification),
             }
         ),
         content_type="application/json",
@@ -90,11 +102,17 @@ def test_create_rejects_invalid_name_chars(
 
 @pytest.mark.django_db
 def test_create_rejects_duplicate_name(
-    client, api_context, write_token, create_project, create_automation
+    client,
+    api_context,
+    write_token,
+    create_project,
+    create_automation,
+    create_notification,
 ):
     """Create rejects duplicate automation names within a project."""
     _user, organization, _create_token = api_context
     project = create_project(name="prod", organization=organization)
+    notification = create_notification(name="alerts", project=project)
     create_automation(name="existing", project=project)
 
     response = client.post(
@@ -103,7 +121,7 @@ def test_create_rejects_duplicate_name(
             {
                 "name": "existing",
                 "trigger_type": Automation.TRIGGER_ALERT,
-                "configuration": MINIMAL_ALERT_CONFIGURATION,
+                "configuration": _alert_configuration(notification),
             }
         ),
         content_type="application/json",
@@ -239,11 +257,12 @@ def test_create_alert_without_triggers_returns_400(
 
 @pytest.mark.django_db
 def test_create_invalid_conditions_returns_400(
-    client, api_context, write_token, create_project
+    client, api_context, write_token, create_project, create_notification
 ):
     """Create automation with invalid conditions returns 400."""
     _user, organization, _create_token = api_context
-    create_project(name="prod", organization=organization)
+    project = create_project(name="prod", organization=organization)
+    notification = create_notification(name="alerts", project=project)
 
     response = client.post(
         automation_list_url(),
@@ -252,7 +271,7 @@ def test_create_invalid_conditions_returns_400(
                 "name": "my-alert",
                 "trigger_type": Automation.TRIGGER_ALERT,
                 "configuration": {
-                    **MINIMAL_ALERT_CONFIGURATION,
+                    **_alert_configuration(notification),
                     "conditions": {},
                 },
             }
@@ -269,11 +288,12 @@ def test_create_invalid_conditions_returns_400(
 
 @pytest.mark.django_db
 def test_create_null_cvss_threshold_returns_400(
-    client, api_context, write_token, create_project
+    client, api_context, write_token, create_project, create_notification
 ):
     """Create automation with a null cvss_gte score returns 400."""
     _user, organization, _create_token = api_context
-    create_project(name="prod", organization=organization)
+    project = create_project(name="prod", organization=organization)
+    notification = create_notification(name="alerts", project=project)
 
     response = client.post(
         automation_list_url(),
@@ -282,7 +302,7 @@ def test_create_null_cvss_threshold_returns_400(
                 "name": "my-alert",
                 "trigger_type": Automation.TRIGGER_ALERT,
                 "configuration": {
-                    **MINIMAL_ALERT_CONFIGURATION,
+                    **_alert_configuration(notification),
                     "conditions": {
                         "operator": "OR",
                         "children": [
@@ -310,11 +330,12 @@ def test_create_null_cvss_threshold_returns_400(
 
 @pytest.mark.django_db
 def test_create_wrapped_epss_threshold_returns_400(
-    client, api_context, write_token, create_project
+    client, api_context, write_token, create_project, create_notification
 ):
     """Create automation with an epss_gte score wrapped in an object returns 400."""
     _user, organization, _create_token = api_context
-    create_project(name="prod", organization=organization)
+    project = create_project(name="prod", organization=organization)
+    notification = create_notification(name="alerts", project=project)
 
     response = client.post(
         automation_list_url(),
@@ -323,7 +344,7 @@ def test_create_wrapped_epss_threshold_returns_400(
                 "name": "ocve-urgent",
                 "trigger_type": Automation.TRIGGER_ALERT,
                 "configuration": {
-                    **MINIMAL_ALERT_CONFIGURATION,
+                    **_alert_configuration(notification),
                     "conditions": {
                         "operator": "OR",
                         "children": [
@@ -393,11 +414,12 @@ def test_execution_list_and_retrieve_include_results(
 @pytest.mark.django_db
 @override_settings(API_SCOPES_ENABLED=True)
 def test_read_only_token_on_post_returns_403(
-    client, api_context, read_token, create_project
+    client, api_context, read_token, create_project, create_notification
 ):
     """POST rejects read-only tokens with 403."""
     _user, organization, _create_token = api_context
-    create_project(name="prod", organization=organization)
+    project = create_project(name="prod", organization=organization)
+    notification = create_notification(name="alerts", project=project)
 
     response = client.post(
         automation_list_url(),
@@ -405,7 +427,7 @@ def test_read_only_token_on_post_returns_403(
             {
                 "name": "my-alert",
                 "trigger_type": Automation.TRIGGER_ALERT,
-                "configuration": MINIMAL_ALERT_CONFIGURATION,
+                "configuration": _alert_configuration(notification),
             }
         ),
         content_type="application/json",
@@ -436,3 +458,150 @@ def test_missing_automations_read_scope_returns_403(
         status_code=403,
         required_scope="automations:read",
     )
+
+
+@pytest.mark.django_db
+def test_patch_trigger_type_returns_400(
+    client,
+    api_context,
+    write_token,
+    create_project,
+    create_automation,
+    create_notification,
+):
+    """PATCH rejects changing trigger_type after creation."""
+    _user, organization, _create_token = api_context
+    project = create_project(name="prod", organization=organization)
+    notification = create_notification(name="alerts", project=project)
+    create_automation(
+        name="my-alert",
+        project=project,
+        trigger_type=Automation.TRIGGER_ALERT,
+        configuration=_alert_configuration(notification),
+    )
+
+    response = client.patch(
+        automation_detail_url("my-alert"),
+        data=json.dumps({"trigger_type": Automation.TRIGGER_REPORT}),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert response.status_code == 400
+    assert "Trigger type cannot be changed." in str(response.json()["error"]["details"])
+
+
+@pytest.mark.django_db
+def test_patch_without_configuration_revalidates_stored_config(
+    client, api_context, write_token, create_project, create_automation
+):
+    """PATCH without configuration still revalidates the stored configuration."""
+    _user, organization, _create_token = api_context
+    project = create_project(name="prod", organization=organization)
+    create_automation(
+        name="weekly-report",
+        project=project,
+        trigger_type=Automation.TRIGGER_REPORT,
+        frequency=Automation.FREQUENCY_DAILY,
+        schedule_timezone="UTC",
+        schedule_time="09:00",
+        configuration={
+            "conditions": {"operator": "OR", "children": []},
+            "actions": [],
+        },
+    )
+
+    response = client.patch(
+        automation_detail_url("weekly-report"),
+        data=json.dumps({"is_enabled": False}),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert response.status_code == 400
+
+
+@pytest.mark.django_db
+def test_create_rejects_unknown_notification_uuid(
+    client, api_context, write_token, create_project
+):
+    """Create rejects send_notification UUIDs that do not exist on the project."""
+    _user, organization, _create_token = api_context
+    create_project(name="prod", organization=organization)
+
+    response = client.post(
+        automation_list_url(),
+        data=json.dumps(
+            {
+                "name": "my-alert",
+                "trigger_type": Automation.TRIGGER_ALERT,
+                "configuration": MINIMAL_ALERT_CONFIGURATION,
+            }
+        ),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert response.status_code == 400
+
+
+@pytest.mark.django_db
+def test_create_report_without_generate_report_returns_400(
+    client, api_context, write_token, create_project
+):
+    """Create rejects report automations that omit generate_report."""
+    _user, organization, _create_token = api_context
+    create_project(name="prod", organization=organization)
+
+    response = client.post(
+        automation_list_url(),
+        data=json.dumps(
+            {
+                "name": "Weekly KEV report",
+                "trigger_type": Automation.TRIGGER_REPORT,
+                "frequency": Automation.FREQUENCY_DAILY,
+                "schedule_timezone": "UTC",
+                "schedule_time": "09:00:00",
+                "configuration": {
+                    "conditions": {"operator": "OR", "children": []},
+                    "actions": [],
+                },
+            }
+        ),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert response.status_code == 400
+
+
+@pytest.mark.django_db
+def test_create_rejects_duplicate_assign_user(
+    client, api_context, write_token, create_project, create_user
+):
+    """Create rejects automations with more than one assign_user action."""
+    user, organization, _create_token = api_context
+    create_project(name="prod", organization=organization)
+
+    response = client.post(
+        automation_list_url(),
+        data=json.dumps(
+            {
+                "name": "my-alert",
+                "trigger_type": Automation.TRIGGER_ALERT,
+                "configuration": {
+                    "triggers": ["cve_enters_project"],
+                    "conditions": {"operator": "OR", "children": []},
+                    "actions": [
+                        {"type": "assign_user", "value": str(user.id)},
+                        {"type": "assign_user", "value": str(user.id)},
+                    ],
+                },
+            }
+        ),
+        content_type="application/json",
+        **bearer(write_token),
+    )
+
+    assert response.status_code == 400
+    assert "Only one assign_user" in str(response.json()["error"]["details"])

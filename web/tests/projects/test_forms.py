@@ -871,6 +871,13 @@ def test_cve_tracker_filter_form_status_rejects_invalid_multiple_value():
 
 # --- AutomationForm tests ---
 
+
+def _alert_configuration(notification):
+    config = json.loads(json.dumps(MINIMAL_ALERT_CONFIGURATION))
+    config["actions"][0]["value"] = str(notification.id)
+    return config
+
+
 MINIMAL_ALERT_CONFIGURATION = {
     "triggers": ["cve_enters_project"],
     "conditions": {"operator": "OR", "children": []},
@@ -880,49 +887,58 @@ MINIMAL_ALERT_CONFIGURATION = {
 }
 
 
-def test_automation_form_valid_alert(create_organization, create_project):
+def test_automation_form_valid_alert(
+    create_organization, create_project, create_notification
+):
     """Accept a minimal alert automation with valid name."""
     org = create_organization(name="my-orga")
     project = create_project(name="my-project", organization=org)
+    notification = create_notification(name="alerts", project=project)
 
     form = AutomationForm(
         data={
             "name": "my-alert",
             "trigger_type": Automation.TRIGGER_ALERT,
             "is_enabled": True,
-            "configuration_json": json.dumps(MINIMAL_ALERT_CONFIGURATION),
+            "configuration_json": json.dumps(_alert_configuration(notification)),
         },
         project=project,
     )
     assert form.errors == {}
 
 
-def test_automation_form_special_characters(create_organization, create_project):
+def test_automation_form_special_characters(
+    create_organization, create_project, create_notification
+):
     """Reject names with special characters other than dash and underscore."""
     org = create_organization(name="my-orga")
     project = create_project(name="my-project", organization=org)
+    notification = create_notification(name="alerts", project=project)
 
     form = AutomationForm(
         data={
             "name": "foo|bar",
             "trigger_type": Automation.TRIGGER_ALERT,
-            "configuration_json": json.dumps(MINIMAL_ALERT_CONFIGURATION),
+            "configuration_json": json.dumps(_alert_configuration(notification)),
         },
         project=project,
     )
     assert "name" in form.errors
 
 
-def test_automation_form_reserved_name(create_organization, create_project):
+def test_automation_form_reserved_name(
+    create_organization, create_project, create_notification
+):
     """Reject the reserved name 'add'."""
     org = create_organization(name="my-orga")
     project = create_project(name="my-project", organization=org)
+    notification = create_notification(name="alerts", project=project)
 
     form = AutomationForm(
         data={
             "name": "add",
             "trigger_type": Automation.TRIGGER_ALERT,
-            "configuration_json": json.dumps(MINIMAL_ALERT_CONFIGURATION),
+            "configuration_json": json.dumps(_alert_configuration(notification)),
         },
         project=project,
     )
@@ -930,18 +946,19 @@ def test_automation_form_reserved_name(create_organization, create_project):
 
 
 def test_automation_form_name_already_exists(
-    create_organization, create_project, create_automation
+    create_organization, create_project, create_automation, create_notification
 ):
     """Reject duplicate automation name within the same project."""
     org = create_organization(name="my-orga")
     project = create_project(name="project1", organization=org)
+    notification = create_notification(name="alerts", project=project)
     create_automation(name="existing", project=project)
 
     form = AutomationForm(
         data={
             "name": "existing",
             "trigger_type": Automation.TRIGGER_ALERT,
-            "configuration_json": json.dumps(MINIMAL_ALERT_CONFIGURATION),
+            "configuration_json": json.dumps(_alert_configuration(notification)),
         },
         project=project,
     )
@@ -949,19 +966,20 @@ def test_automation_form_name_already_exists(
 
 
 def test_automation_form_same_name_different_project(
-    create_organization, create_project, create_automation
+    create_organization, create_project, create_automation, create_notification
 ):
     """Allow the same name in a different project."""
     org = create_organization(name="my-orga")
     project1 = create_project(name="project1", organization=org)
     project2 = create_project(name="project2", organization=org)
+    notification = create_notification(name="alerts", project=project2)
     create_automation(name="my-alert", project=project1)
 
     form = AutomationForm(
         data={
             "name": "my-alert",
             "trigger_type": Automation.TRIGGER_ALERT,
-            "configuration_json": json.dumps(MINIMAL_ALERT_CONFIGURATION),
+            "configuration_json": json.dumps(_alert_configuration(notification)),
         },
         project=project2,
     )
@@ -1105,7 +1123,10 @@ def test_automation_form_valid_weekly_report(create_organization, create_project
             "schedule_time": "09:00",
             "schedule_weekday": Automation.WEEKDAY_MONDAY,
             "configuration_json": json.dumps(
-                {"conditions": {"operator": "OR", "children": []}, "actions": []}
+                {
+                    "conditions": {"operator": "OR", "children": []},
+                    "actions": [{"type": "generate_report", "value": True}],
+                }
             ),
         },
         project=project,
@@ -1127,7 +1148,10 @@ def test_automation_form_valid_daily_report(create_organization, create_project)
             "schedule_time": "08:00",
             "schedule_weekday": Automation.WEEKDAY_FRIDAY,
             "configuration_json": json.dumps(
-                {"conditions": {"operator": "OR", "children": []}, "actions": []}
+                {
+                    "conditions": {"operator": "OR", "children": []},
+                    "actions": [{"type": "generate_report", "value": True}],
+                }
             ),
         },
         project=project,
@@ -1137,11 +1161,12 @@ def test_automation_form_valid_daily_report(create_organization, create_project)
 
 
 def test_automation_form_alert_clears_schedule_fields(
-    create_organization, create_project
+    create_organization, create_project, create_notification
 ):
     """Alert trigger resets all schedule fields to None."""
     org = create_organization(name="my-orga")
     project = create_project(name="my-project", organization=org)
+    notification = create_notification(name="alerts", project=project)
 
     form = AutomationForm(
         data={
@@ -1150,7 +1175,7 @@ def test_automation_form_alert_clears_schedule_fields(
             "frequency": Automation.FREQUENCY_DAILY,
             "schedule_timezone": "UTC",
             "schedule_time": "09:00",
-            "configuration_json": json.dumps(MINIMAL_ALERT_CONFIGURATION),
+            "configuration_json": json.dumps(_alert_configuration(notification)),
         },
         project=project,
     )
@@ -1267,14 +1292,15 @@ def test_automation_form_configuration_leaf_without_value(
 
 
 def test_automation_form_configuration_with_triggers(
-    create_organization, create_project
+    create_organization, create_project, create_notification
 ):
     """Accept configuration_json that includes a valid triggers list."""
     org = create_organization(name="my-orga")
     project = create_project(name="my-project", organization=org)
+    notification = create_notification(name="alerts", project=project)
 
     config = {
-        **MINIMAL_ALERT_CONFIGURATION,
+        **_alert_configuration(notification),
         "triggers": ["cve_enters_project", "kev_added"],
     }
     form = AutomationForm(
@@ -1288,12 +1314,15 @@ def test_automation_form_configuration_with_triggers(
     assert form.errors == {}
 
 
-def test_automation_form_alert_requires_trigger(create_organization, create_project):
+def test_automation_form_alert_requires_trigger(
+    create_organization, create_project, create_notification
+):
     """Reject alert automations without at least one trigger."""
     org = create_organization(name="my-orga")
     project = create_project(name="my-project", organization=org)
+    notification = create_notification(name="alerts", project=project)
 
-    config = {**MINIMAL_ALERT_CONFIGURATION}
+    config = {**_alert_configuration(notification)}
     del config["triggers"]
     form = AutomationForm(
         data={
@@ -1307,14 +1336,15 @@ def test_automation_form_alert_requires_trigger(create_organization, create_proj
 
 
 def test_automation_form_rejects_null_cvss_threshold(
-    create_organization, create_project
+    create_organization, create_project, create_notification
 ):
     """Reject configuration_json with a null cvss_gte score."""
     org = create_organization(name="my-orga")
     project = create_project(name="my-project", organization=org)
+    notification = create_notification(name="alerts", project=project)
 
     config = {
-        **MINIMAL_ALERT_CONFIGURATION,
+        **_alert_configuration(notification),
         "conditions": {
             "operator": "OR",
             "children": [
@@ -1342,12 +1372,15 @@ def test_automation_form_rejects_null_cvss_threshold(
     assert "numeric score" in str(form.errors["configuration_json"])
 
 
-def test_automation_form_alert_requires_action(create_organization, create_project):
+def test_automation_form_alert_requires_action(
+    create_organization, create_project, create_notification
+):
     """Reject alert automations without at least one action."""
     org = create_organization(name="my-orga")
     project = create_project(name="my-project", organization=org)
+    notification = create_notification(name="alerts", project=project)
 
-    config = {**MINIMAL_ALERT_CONFIGURATION, "actions": []}
+    config = {**_alert_configuration(notification), "actions": []}
     form = AutomationForm(
         data={
             "name": "no-action",
@@ -1359,13 +1392,16 @@ def test_automation_form_alert_requires_action(create_organization, create_proje
     assert "configuration_json" in form.errors
 
 
-def test_automation_form_save_sets_project(create_organization, create_project):
+def test_automation_form_save_sets_project(
+    create_organization, create_project, create_notification
+):
     """save() writes project and configuration to the instance."""
     org = create_organization(name="my-orga")
     project = create_project(name="my-project", organization=org)
+    notification = create_notification(name="alerts", project=project)
 
     actions = [{"type": "change_status", "value": "to_evaluate"}]
-    config = {**MINIMAL_ALERT_CONFIGURATION, "actions": actions}
+    config = {**_alert_configuration(notification), "actions": actions}
     form = AutomationForm(
         data={
             "name": "saved-alert",

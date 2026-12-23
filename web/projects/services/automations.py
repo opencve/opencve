@@ -5,9 +5,15 @@ from datetime import datetime
 from django.core.exceptions import ValidationError
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from authorization.helpers import assignable_tracker_users
 from cves.constants import CVSS_VERSIONS
 from projects.automations import TRIGGER_LABELS
-from projects.models import Automation, CveTracker, get_default_automation_config
+from projects.models import (
+    Automation,
+    CveTracker,
+    Notification,
+    get_default_automation_config,
+)
 
 _CVSS_VERSION_VALUES = frozenset(version for version, _label in CVSS_VERSIONS)
 _CVE_STATUS_VALUES = frozenset(status for status, _label in CveTracker.STATUS_CHOICES)
@@ -238,7 +244,63 @@ def validate_conditions_tree(tree):
             _validate_condition_leaf(condition)
 
 
-def validate_automation_configuration(configuration, *, trigger_type):
+def _validate_automation_action_rules(configuration, *, trigger_type):
+    """Enforce uniqueness and report-only action constraints."""
+    action_types = [action.get("type") for action in configuration["actions"]]
+
+    if action_types.count("assign_user") > 1:
+        raise ValidationError("Only one assign_user action is allowed.")
+    if action_types.count("change_status") > 1:
+        raise ValidationError("Only one change_status action is allowed.")
+
+    if trigger_type == Automation.TRIGGER_REPORT:
+        if "assign_user" in action_types or "change_status" in action_types:
+            raise ValidationError(
+                "Report automations cannot assign users or change CVE status."
+            )
+        generate_report_actions = [
+            action
+            for action in configuration["actions"]
+            if action.get("type") == "generate_report"
+        ]
+        if (
+            not generate_report_actions
+            or generate_report_actions[0].get("value") is not True
+        ):
+            raise ValidationError(
+                "Report automations require generate_report to be true."
+            )
+
+
+def _validate_automation_action_references(configuration, project):
+    """Ensure notification and assignee UUIDs belong to the project."""
+    notification_ids = {
+        str(notification_id)
+        for notification_id in Notification.objects.filter(project=project).values_list(
+            "id", flat=True
+        )
+    }
+    assignable_ids = {
+        str(user_id)
+        for user_id in assignable_tracker_users(
+            project.organization, project
+        ).values_list("id", flat=True)
+    }
+
+    for action in configuration["actions"]:
+        action_type = action.get("type")
+        value = action.get("value")
+        if action_type == "send_notification" and value not in notification_ids:
+            raise ValidationError(
+                "send_notification must reference a notification of this project."
+            )
+        if action_type == "assign_user" and value not in assignable_ids:
+            raise ValidationError(
+                "assign_user must reference an assignable user of this project."
+            )
+
+
+def validate_automation_configuration(configuration, *, trigger_type, project=None):
     """Validate the automation configuration"""
     if not isinstance(configuration, dict):
         raise ValidationError("Invalid configuration format.")
@@ -262,6 +324,10 @@ def validate_automation_configuration(configuration, *, trigger_type):
                 raise ValidationError("Each trigger must be a string.")
             if trigger not in TRIGGER_LABELS:
                 raise ValidationError(f"Unknown trigger: {trigger!r}.")
+        if len(configuration["triggers"]) != len(set(configuration["triggers"])):
+            raise ValidationError("Triggers must be unique.")
+
+    _validate_automation_action_rules(configuration, trigger_type=trigger_type)
 
     if trigger_type == Automation.TRIGGER_ALERT:
         triggers = configuration.get("triggers") or []
@@ -273,6 +339,9 @@ def validate_automation_configuration(configuration, *, trigger_type):
             raise ValidationError(
                 "At least one action is required for alert automations."
             )
+
+    if project is not None:
+        _validate_automation_action_references(configuration, project)
 
     return configuration
 
@@ -392,6 +461,13 @@ def validate_and_normalize_automation_write(
     except ValidationError as exc:
         errors["name"] = exc.messages
 
+    if (
+        instance is not None
+        and "trigger_type" in attrs
+        and attrs["trigger_type"] != instance.trigger_type
+    ):
+        errors["trigger_type"] = ["Trigger type cannot be changed."]
+
     # Validate the automation schedule
     trigger_type = effective["trigger_type"]
     try:
@@ -399,18 +475,18 @@ def validate_and_normalize_automation_write(
     except ValidationError as exc:
         errors.update(exc.message_dict)
 
-    # Validate the automation configuration
-    if not partial or "configuration" in attrs:
-        configuration = effective.get("configuration")
-        if configuration is None:
-            configuration = get_default_automation_config()
-        try:
-            effective["configuration"] = validate_automation_configuration(
-                configuration,
-                trigger_type=trigger_type,
-            )
-        except ValidationError as exc:
-            errors["configuration"] = exc.messages
+    # Always revalidate the effective configuration, including partial updates
+    configuration = effective.get("configuration")
+    if configuration is None:
+        configuration = get_default_automation_config()
+    try:
+        effective["configuration"] = validate_automation_configuration(
+            configuration,
+            trigger_type=trigger_type,
+            project=project,
+        )
+    except ValidationError as exc:
+        errors["configuration"] = exc.messages
 
     if errors:
         raise ValidationError(errors)
