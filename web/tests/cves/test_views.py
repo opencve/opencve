@@ -1683,3 +1683,31 @@ def test_cves_export_csv_redirects_when_over_limit(create_cve, auth_client):
         messages_list[0].message
         == "Export limit exceeded: 1 CVEs match your query. Please refine your search to export 10,000 CVEs or fewer."
     )
+
+
+@override_settings(ENABLE_ONBOARDING=False)
+def test_unsubscribe_missing_subscription_is_idempotent(
+    create_organization, create_user, create_project, auth_client
+):
+    """Unsubscribing a vendor that is not subscribed succeeds instead of 404."""
+    user = create_user()
+    org = create_organization(name="org1", user=user)
+    project = create_project(name="project1", organization=org)
+    vendor = Vendor.objects.create(name="git-scm")
+
+    client = auth_client(user)
+    session = client.session
+    session["current_organization_id"] = str(org.id)
+    session.save()
+
+    response = client.post(
+        reverse("subscribe") + "?vendor=git-scm",
+        data={
+            "action": "unsubscribe",
+            "obj_type": "vendor",
+            "obj_id": str(vendor.id),
+            "project_id": str(project.id),
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"

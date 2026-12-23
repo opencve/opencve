@@ -169,7 +169,7 @@ def test_assign_cve_user_view_rejects_non_assignable_org_owner(
         date_invited=now(),
         date_joined=now(),
     )
-    project = create_project(name="project1", organization=org)
+    project = create_project(name="project1", organization=org, vendors=["git-scm"])
     ProjectMembership.objects.create(
         project=project,
         membership=contributor_membership,

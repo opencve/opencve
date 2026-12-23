@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.utils.timezone import now
 
 from changes.models import Change, Report
-from cves.models import Cve, Vendor
+from cves.models import Cve, Product, Vendor
 from cves.search import BadQueryException, MaxFieldsExceededException
 from organizations.models import Membership
 from projects.forms import CveTrackerFilterForm
@@ -26,6 +26,24 @@ from projects.models import (
 )
 from projects.services.subscriptions import subscribe_project, unsubscribe_project
 from projects.views import ProjectVulnerabilitiesView, ReportView
+
+
+def _subscribe_vendor(project, vendor_name):
+    Vendor.objects.get_or_create(name=vendor_name)
+    subscribe_project(project, vendor_name=vendor_name)
+
+
+def _subscribe_cve_vendors(project, cve):
+    for vendor_key in cve.vendors or []:
+        if "$PRODUCT$" in vendor_key:
+            vendor_name, product_name = vendor_key.split("$PRODUCT$", 1)
+            vendor, _created = Vendor.objects.get_or_create(name=vendor_name)
+            Product.objects.get_or_create(name=product_name, vendor=vendor)
+            subscribe_project(
+                project, vendor_name=vendor_name, product_name=product_name
+            )
+        else:
+            _subscribe_vendor(project, vendor_key)
 
 
 @override_settings(ENABLE_ONBOARDING=False)
@@ -311,8 +329,7 @@ def test_project_overview_tracking_stats_ignore_out_of_scope_trackers(
     }
     assert counter_map["to_evaluate"] == 0
 
-    Vendor.objects.get_or_create(name="git-scm")
-    subscribe_project(project, vendor_name="git-scm")
+    _subscribe_vendor(project, "git-scm")
 
     response = client.get(url)
     counter_map = {
@@ -2335,6 +2352,7 @@ def test_assign_cve_user_view_organization_member_access(
     user1 = create_user()
     org1 = create_organization(name="org1", user=user1)
     project = create_project(name="project1", organization=org1)
+    _subscribe_vendor(project, "git-scm")
     cve = create_cve("CVE-2023-22490")
 
     user2 = create_user()
@@ -2382,6 +2400,7 @@ def test_assign_cve_user_view_assign_user(
         date_joined=now(),
     )
     project = create_project(name="project1", organization=org)
+    _subscribe_vendor(project, "git-scm")
     cve = create_cve("CVE-2023-22490")
     user2_membership = Membership.objects.get(user=user2, organization=org)
     ProjectMembership.objects.create(
@@ -2426,6 +2445,7 @@ def test_assign_cve_user_view_clear_assignee(
         date_joined=now(),
     )
     project = create_project(name="project1", organization=org)
+    _subscribe_vendor(project, "git-scm")
     cve = create_cve("CVE-2023-22490")
 
     # First assign
@@ -2480,6 +2500,7 @@ def test_assign_cve_user_view_invalid_assignee(
     user1 = create_user()
     org1 = create_organization(name="org1", user=user1)
     project = create_project(name="project1", organization=org1)
+    _subscribe_vendor(project, "git-scm")
     cve = create_cve("CVE-2023-22490")
 
     user2 = create_user()
@@ -2531,6 +2552,7 @@ def test_assign_cve_user_view_unjoined_assignee(
     user1 = create_user()
     org = create_organization(name="org1", user=user1)
     project = create_project(name="project1", organization=org)
+    _subscribe_vendor(project, "git-scm")
     cve = create_cve("CVE-2023-22490")
 
     # Create membership but don't set date_joined (user hasn't accepted invitation)
@@ -2578,6 +2600,7 @@ def test_update_cve_status_view_organization_member_access(
     user1 = create_user()
     org1 = create_organization(name="org1", user=user1)
     project = create_project(name="project1", organization=org1)
+    _subscribe_vendor(project, "git-scm")
     cve = create_cve("CVE-2023-22490")
 
     user2 = create_user()
@@ -2617,6 +2640,7 @@ def test_update_cve_status_view_set_status(
     user = create_user()
     org = create_organization(name="org1", user=user)
     project = create_project(name="project1", organization=org)
+    _subscribe_vendor(project, "git-scm")
     cve = create_cve("CVE-2023-22490")
 
     client = auth_client(user)
@@ -2647,6 +2671,7 @@ def test_update_cve_status_view_clear_status(
     user = create_user()
     org = create_organization(name="org1", user=user)
     project = create_project(name="project1", organization=org)
+    _subscribe_vendor(project, "git-scm")
     cve = create_cve("CVE-2023-22490")
 
     # First set status
@@ -2747,13 +2772,14 @@ def test_update_cve_status_view_all_valid_statuses(
         "CVE-2022-48703",
         "CVE-2023-22490",
         "CVE-2024-31331",
-        "CVE-2025-2239",
+        "CVE-2025-48543",
     ]
 
     client = auth_client(user)
 
     for status, cve_id in zip(valid_statuses, cve_ids):
         cve = create_cve(cve_id)
+        _subscribe_cve_vendors(project, cve)
         response = client.post(
             reverse(
                 "update_cve_status",
@@ -3263,7 +3289,7 @@ def test_create_cve_comment_requires_authentication(db, create_user, client):
         cve_id="CVE-2024-00001",
         title="Test CVE",
         description="Test description",
-        vendors=[],
+        vendors=["git-scm"],
         weaknesses=[],
         metrics={},
     )
@@ -3295,7 +3321,7 @@ def test_create_cve_comment_org_membership_enforced(
         cve_id="CVE-2024-00002",
         title="Test CVE",
         description="Test description",
-        vendors=[],
+        vendors=["git-scm"],
         weaknesses=[],
         metrics={},
     )
@@ -3378,13 +3404,14 @@ def test_create_cve_comment_success_root_and_reply_one_level(
     user = create_user(username="user1")
     org = create_organization(name="org", user=user)
     project = create_project(name="project", organization=org)
+    _subscribe_vendor(project, "git-scm")
     client = auth_client(user)
 
     cve = Cve.objects.create(
         cve_id="CVE-2024-00004",
         title="Test CVE",
         description="Test description",
-        vendors=[],
+        vendors=["git-scm"],
         weaknesses=[],
         metrics={},
     )
@@ -3453,13 +3480,15 @@ def test_create_cve_comment_parent_must_match_project_and_cve(
     org = create_organization(name="org", user=user)
     project1 = create_project(name="project1", organization=org)
     project2 = create_project(name="project2", organization=org)
+    _subscribe_vendor(project1, "git-scm")
+    _subscribe_vendor(project2, "git-scm")
     client = auth_client(user)
 
     cve1 = Cve.objects.create(
         cve_id="CVE-2024-00005",
         title="Test CVE",
         description="Test description",
-        vendors=[],
+        vendors=["git-scm"],
         weaknesses=[],
         metrics={},
     )
@@ -3467,7 +3496,7 @@ def test_create_cve_comment_parent_must_match_project_and_cve(
         cve_id="CVE-2024-00006",
         title="Test CVE",
         description="Test description",
-        vendors=[],
+        vendors=["git-scm"],
         weaknesses=[],
         metrics={},
     )
@@ -3586,6 +3615,7 @@ def test_update_cve_comment_only_author_can_update(
     author = create_user()
     org = create_organization(name="org", user=author)
     project = create_project(name="project", organization=org)
+    _subscribe_vendor(project, "git-scm")
     member = create_user()
     Membership.objects.create(
         user=member,
@@ -3606,7 +3636,7 @@ def test_update_cve_comment_only_author_can_update(
         cve_id="CVE-2024-00009",
         title="Test CVE",
         description="Test description",
-        vendors=[],
+        vendors=["git-scm"],
         weaknesses=[],
         metrics={},
     )
@@ -3637,13 +3667,14 @@ def test_update_cve_comment_success_sets_edited(
     author = create_user()
     org = create_organization(name="org", user=author)
     project = create_project(name="project", organization=org)
+    _subscribe_vendor(project, "git-scm")
     client = auth_client(author)
 
     cve = Cve.objects.create(
         cve_id="CVE-2024-00010",
         title="Test CVE",
         description="Test description",
-        vendors=[],
+        vendors=["git-scm"],
         weaknesses=[],
         metrics={},
     )
@@ -3749,6 +3780,7 @@ def test_delete_cve_comment_only_author_can_delete(
     author = create_user()
     org = create_organization(name="org", user=author)
     project = create_project(name="project", organization=org)
+    _subscribe_vendor(project, "git-scm")
     member = create_user()
     Membership.objects.create(
         user=member,
@@ -3769,7 +3801,7 @@ def test_delete_cve_comment_only_author_can_delete(
         cve_id="CVE-2024-00013",
         title="Test CVE",
         description="Test description",
-        vendors=[],
+        vendors=["git-scm"],
         weaknesses=[],
         metrics={},
     )
@@ -3799,13 +3831,14 @@ def test_delete_cve_comment_success_deletes_from_db(
     author = create_user()
     org = create_organization(name="org", user=author)
     project = create_project(name="project", organization=org)
+    _subscribe_vendor(project, "git-scm")
     client = auth_client(author)
 
     cve = Cve.objects.create(
         cve_id="CVE-2024-00014",
         title="Test CVE",
         description="Test description",
-        vendors=[],
+        vendors=["git-scm"],
         weaknesses=[],
         metrics={},
     )
@@ -4015,12 +4048,13 @@ def test_automation_create_view_requires_project_admin(
 
 @override_settings(ENABLE_ONBOARDING=False)
 def test_automation_create_view_creates_alert(
-    create_organization, create_user, create_project, auth_client
+    create_organization, create_user, create_project, create_notification, auth_client
 ):
     """POST creates a new alert automation and redirects to its overview."""
     user = create_user()
     org = create_organization(name="org1", user=user)
     project = create_project(name="project1", organization=org)
+    notification = create_notification(name="alerts", project=project)
 
     client = auth_client(user)
     config = {
@@ -4029,7 +4063,7 @@ def test_automation_create_view_creates_alert(
         "actions": [
             {
                 "type": "send_notification",
-                "value": "00000000-0000-0000-0000-000000000001",
+                "value": str(notification.id),
             }
         ],
     }
@@ -4339,12 +4373,18 @@ def test_automation_configuration_view_displays_form(
 
 @override_settings(ENABLE_ONBOARDING=False)
 def test_automation_configuration_view_update_name(
-    create_organization, create_user, create_project, create_automation, auth_client
+    create_organization,
+    create_user,
+    create_project,
+    create_automation,
+    create_notification,
+    auth_client,
 ):
     """POST on configuration renames the automation."""
     user = create_user()
     org = create_organization(name="org1", user=user)
     project = create_project(name="project1", organization=org)
+    notification = create_notification(name="alerts", project=project)
     create_automation(name="old-name", project=project)
 
     client = auth_client(user)
@@ -4361,7 +4401,14 @@ def test_automation_configuration_view_update_name(
             "name": "new-name",
             "is_enabled": True,
             "trigger_type": Automation.TRIGGER_ALERT,
-            "configuration_json": json.dumps(MINIMAL_ALERT_CONFIGURATION),
+            "configuration_json": json.dumps(
+                {
+                    **MINIMAL_ALERT_CONFIGURATION,
+                    "actions": [
+                        {"type": "send_notification", "value": str(notification.id)}
+                    ],
+                }
+            ),
         },
         follow=True,
     )
@@ -4372,12 +4419,18 @@ def test_automation_configuration_view_update_name(
 
 @override_settings(ENABLE_ONBOARDING=False)
 def test_automation_configuration_view_toggle_enabled(
-    create_organization, create_user, create_project, create_automation, auth_client
+    create_organization,
+    create_user,
+    create_project,
+    create_automation,
+    create_notification,
+    auth_client,
 ):
     """POST on configuration can disable the automation."""
     user = create_user()
     org = create_organization(name="org1", user=user)
     project = create_project(name="project1", organization=org)
+    notification = create_notification(name="alerts", project=project)
     automation = create_automation(name="my-alert", project=project, is_enabled=True)
 
     client = auth_client(user)
@@ -4393,7 +4446,14 @@ def test_automation_configuration_view_toggle_enabled(
         data={
             "name": "my-alert",
             "trigger_type": Automation.TRIGGER_ALERT,
-            "configuration_json": json.dumps(MINIMAL_ALERT_CONFIGURATION),
+            "configuration_json": json.dumps(
+                {
+                    **MINIMAL_ALERT_CONFIGURATION,
+                    "actions": [
+                        {"type": "send_notification", "value": str(notification.id)}
+                    ],
+                }
+            ),
         },
         follow=True,
     )
@@ -4403,12 +4463,18 @@ def test_automation_configuration_view_toggle_enabled(
 
 @override_settings(ENABLE_ONBOARDING=False)
 def test_automation_configuration_view_invalid_rename_keeps_menu_links(
-    create_organization, create_user, create_project, create_automation, auth_client
+    create_organization,
+    create_user,
+    create_project,
+    create_automation,
+    create_notification,
+    auth_client,
 ):
     """Invalid rename keeps persisted automation name in navigation links."""
     user = create_user()
     org = create_organization(name="org1", user=user)
     project = create_project(name="project1", organization=org)
+    notification = create_notification(name="alerts", project=project)
     create_automation(name="Foobar - baz", project=project)
 
     client = auth_client(user)
@@ -4425,7 +4491,14 @@ def test_automation_configuration_view_invalid_rename_keeps_menu_links(
             "name": "Foobar:baz",
             "is_enabled": True,
             "trigger_type": Automation.TRIGGER_ALERT,
-            "configuration_json": json.dumps(MINIMAL_ALERT_CONFIGURATION),
+            "configuration_json": json.dumps(
+                {
+                    **MINIMAL_ALERT_CONFIGURATION,
+                    "actions": [
+                        {"type": "send_notification", "value": str(notification.id)}
+                    ],
+                }
+            ),
         },
     )
     assert response.status_code == 200
@@ -4454,12 +4527,18 @@ def test_automation_configuration_view_invalid_rename_keeps_menu_links(
 
 @override_settings(ENABLE_ONBOARDING=False)
 def test_automation_configuration_view_update_config(
-    create_organization, create_user, create_project, create_automation, auth_client
+    create_organization,
+    create_user,
+    create_project,
+    create_automation,
+    create_notification,
+    auth_client,
 ):
     """POST on configuration saves the new configuration_json."""
     user = create_user()
     org = create_organization(name="org1", user=user)
     project = create_project(name="project1", organization=org)
+    notification = create_notification(name="alerts", project=project)
     automation = create_automation(name="my-alert", project=project)
 
     new_config = {
@@ -4476,7 +4555,7 @@ def test_automation_configuration_view_update_config(
         "actions": [
             {
                 "type": "send_notification",
-                "value": "00000000-0000-0000-0000-000000000001",
+                "value": str(notification.id),
             }
         ],
     }
@@ -5859,3 +5938,103 @@ def test_automations_view_provides_add_urls(
     assert response.status_code == 200
     assert "/automations/add/alert/" in response.context["url_add_alert"]
     assert "/automations/add/report/" in response.context["url_add_report"]
+
+
+@override_settings(ENABLE_ONBOARDING=False)
+def test_assign_cve_user_view_rejects_cve_outside_subscriptions(
+    create_organization, create_user, create_project, create_cve, auth_client
+):
+    """Tracker assignment returns 404 when the CVE is outside project subscriptions."""
+    user = create_user()
+    org = create_organization(name="org1", user=user)
+    create_project(name="project1", organization=org)
+    create_cve("CVE-2023-22490")
+
+    response = auth_client(user).post(
+        reverse(
+            "assign_cve_user",
+            kwargs={"org_name": "org1", "project_name": "project1"},
+        ),
+        content_type="application/json",
+        data=json.dumps({"cve_id": "CVE-2023-22490", "assignee_id": None}),
+    )
+    assert response.status_code == 404
+
+
+@override_settings(ENABLE_ONBOARDING=False)
+def test_assign_cve_user_view_rejects_inactive_project(
+    create_organization, create_user, create_project, create_cve, auth_client
+):
+    """Tracker assignment returns 404 when the project is inactive."""
+    user = create_user()
+    org = create_organization(name="org1", user=user)
+    project = create_project(name="project1", organization=org, active=False)
+    _subscribe_vendor(project, "git-scm")
+    create_cve("CVE-2023-22490")
+
+    response = auth_client(user).post(
+        reverse(
+            "assign_cve_user",
+            kwargs={"org_name": "org1", "project_name": "project1"},
+        ),
+        content_type="application/json",
+        data=json.dumps({"cve_id": "CVE-2023-22490", "assignee_id": None}),
+    )
+    assert response.status_code == 404
+
+
+@override_settings(ENABLE_ONBOARDING=False)
+def test_create_cve_comment_rejects_cve_outside_subscriptions(
+    db, create_user, create_organization, create_project, auth_client
+):
+    """Comment creation returns 404 when the CVE is outside project subscriptions."""
+    user = create_user()
+    org = create_organization(name="org", user=user)
+    project = create_project(name="project", organization=org)
+    cve = Cve.objects.create(
+        cve_id="CVE-2024-00999",
+        title="Test CVE",
+        description="Test description",
+        vendors=["git-scm"],
+        weaknesses=[],
+        metrics={},
+    )
+
+    response = auth_client(user).post(
+        reverse(
+            "create_cve_comment",
+            kwargs={"org_name": org.name, "project_name": project.name},
+        ),
+        data=json.dumps({"cve_id": cve.cve_id, "body": "hello"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 404
+
+
+@override_settings(ENABLE_ONBOARDING=False)
+def test_project_member_role_update_inactive_project_returns_404(
+    create_organization, create_user, create_project, auth_client
+):
+    """Updating a project member role returns 404 when the project is inactive."""
+    user = create_user()
+    org = create_organization(name="org1", user=user)
+    project = create_project(name="project1", organization=org, active=False)
+    membership = Membership.objects.get(user=user, organization=org)
+    project_membership = ProjectMembership.objects.create(
+        project=project,
+        membership=membership,
+        role=ProjectMembership.PROJECT_ADMIN,
+    )
+
+    response = auth_client(user).post(
+        reverse(
+            "update_project_member_role",
+            kwargs={
+                "org_name": "org1",
+                "project_name": "project1",
+                "member_id": project_membership.id,
+            },
+        ),
+        data={"role": ProjectMembership.CONTRIBUTOR},
+    )
+    assert response.status_code == 404
