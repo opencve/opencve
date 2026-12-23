@@ -17,7 +17,30 @@ from opencve.utils import is_valid_uuid
 from projects.services.subscriptions import project_subscription_vendor_keys
 from views.models import View
 
+SOURCE_CHOICES = (
+    {
+        "value": "organization",
+        "label": "Organization",
+        "help": "Include CVEs matching subscriptions across your organization.",
+    },
+    {
+        "value": "project",
+        "label": "Project",
+        "help": "Include CVEs matching subscriptions in a specific project.",
+    },
+    {
+        "value": "view",
+        "label": "View",
+        "help": "Include CVEs matching the filters of a saved view.",
+    },
+)
+
 PERIODS = ("7d", "15d", "30d", "90d", "365d")
+ALL_TIME = "all"
+# Only breakdowns accept all time: a trend has no window to bucket or compare.
+BREAKDOWN_PERIODS = (*PERIODS, ALL_TIME)
+TREND_DEFAULT_PERIOD = "90d"
+BREAKDOWN_DEFAULT_PERIOD = ALL_TIME
 PERIOD_DELTAS = {
     "7d": timedelta(days=7),
     "15d": timedelta(days=15),
@@ -38,6 +61,7 @@ PERIOD_LABELS = {
     "30d": "Last 30 days",
     "90d": "Last 90 days",
     "365d": "Last 12 months",
+    ALL_TIME: "All time",
 }
 INTERVAL_HINTS = {
     "day": "Grouped by day",
@@ -72,6 +96,17 @@ RANKED_GROUPS = ("vendor", "product", "cwe")
 SEVERITY_GROUPS = ("severity_highest", "cvss31", "cvss40")
 CHARTS = ("donut", "horizontal_bar", "vertical_bar")
 LIMITS = (3, 5, 10)
+LEGENDS = ("auto", "top", "bottom", "left", "right", "hidden")
+LEGEND_LABELS = {
+    "auto": "Auto",
+    "top": "Top",
+    "bottom": "Bottom",
+    "left": "Left",
+    "right": "Right",
+    "hidden": "Hidden",
+}
+TREND_DEFAULT_LEGEND = "auto"
+BREAKDOWN_DEFAULT_LEGEND = "auto"
 SEVERITY_LABELS = ("Critical", "High", "Medium", "Low", "No score")
 # Same mapping as the statistics CVSS bars: critical, high, medium, low.
 SEVERITY_COLORS = ("#05032d", "#322797", "#3875cb", "#10caf9", "#c5c9d6")
@@ -148,12 +183,27 @@ def _as_bool(value):
     return value in (True, 1, "1", "true", "True", "on")
 
 
-def _clean_period(value):
-    """Validate the period, defaulting to 90 days when it is missing."""
-    period = value or "90d"
-    if period not in PERIODS:
+def _clean_period(value, choices=PERIODS, default=TREND_DEFAULT_PERIOD):
+    """Validate the period, using the widget default when it is missing."""
+    period = value or default
+    if period not in choices:
         raise ValueError(f"Invalid period ({period})")
     return period
+
+
+def _clean_legend(value, default):
+    """Validate the legend position, using the widget default when it is missing."""
+    legend = value or default
+    if legend not in LEGENDS:
+        raise ValueError(f"Invalid legend ({legend})")
+    return legend
+
+
+def legend_form_value(config, default):
+    """Legend position preselected in a config form, ignoring invalid values."""
+    config = config if isinstance(config, dict) else {}
+    legend = config.get("legend") or default
+    return legend if legend in LEGENDS else default
 
 
 def _window(period, now=None):
@@ -248,13 +298,13 @@ def normalize_series(config):
 
 
 def series_form_rows(config):
-    """Rows of the trend form, with one empty saved-view row for a new widget."""
+    """Rows of the trend form, with one organization row for a new widget."""
     try:
         series = normalize_series(config if isinstance(config, dict) else {})
     except ValueError:
         series = []
     if not series:
-        return [{"type": "view", "view_id": "", "project_id": ""}]
+        return [{"type": "organization", "view_id": "", "project_id": ""}]
     rows = []
     for item in series:
         rows.append(
@@ -268,18 +318,18 @@ def series_form_rows(config):
 
 
 def source_form_values(config):
-    """Values preselected in the breakdown source fields."""
+    """Values preselected in the breakdown source fields, organization for a new widget."""
     config = config if isinstance(config, dict) else {}
     try:
         source = (
             normalize_source(config)
             if (config.get("source") or config.get("source_type"))
-            else {"type": "view", "id": ""}
+            else {"type": "organization"}
         )
     except ValueError:
-        source = {"type": "view", "id": ""}
+        source = {"type": "organization"}
     return {
-        "type": source.get("type") or "view",
+        "type": source.get("type") or "organization",
         "view_id": source.get("id", "") if source.get("type") == "view" else "",
         "project_id": source.get("id", "") if source.get("type") == "project" else "",
     }
@@ -300,6 +350,7 @@ def validate_trend_config(config):
         "series": series,
         "period": period,
         "compare_previous": compare_previous,
+        "legend": _clean_legend(config.get("legend"), TREND_DEFAULT_LEGEND),
     }
 
 
@@ -324,7 +375,9 @@ def normalize_source(config):
 def validate_breakdown_config(config):
     """Check the breakdown config shape and return the cleaned config to store."""
     source = normalize_source(config)
-    period = _clean_period(config.get("period"))
+    period = _clean_period(
+        config.get("period"), BREAKDOWN_PERIODS, BREAKDOWN_DEFAULT_PERIOD
+    )
     group_by = config.get("group_by") or ""
     if group_by not in GROUP_BY:
         raise ValueError(f"Invalid group by ({group_by})")
@@ -346,17 +399,21 @@ def validate_breakdown_config(config):
         "group_by": group_by,
         "chart": chart,
         "limit": limit,
+        "legend": _clean_legend(config.get("legend"), BREAKDOWN_DEFAULT_LEGEND),
     }
 
 
 def _matching_query(source_type, label, query, period):
     """CVE search query behind "View matching CVEs", or None for organization."""
-    created = f"created<={period}"
     if source_type == "view":
-        return f"({query}) AND {created}"
-    if source_type == "project":
-        return f"project:{label} AND {created}"
-    return None
+        base = f"({query})"
+    elif source_type == "project":
+        base = f"project:{label}"
+    else:
+        return None
+    if period == ALL_TIME:
+        return base
+    return f"{base} AND created<={period}"
 
 
 def _search_url(query):
@@ -580,6 +637,7 @@ def build_trend(request, config, now=None):
             "labels": [_bucket_label(bucket, interval) for bucket in current_buckets],
             "datasets": datasets,
             "center_total": None,
+            "legend": cleaned["legend"],
         },
         "links": links if not (single and resolved[0].link is None) else [],
         "multi_match_note": None,
@@ -710,14 +768,16 @@ def build_breakdown(request, config, now=None):
     """Build the CVE breakdown payload: subtitle, chart data, links or an empty message."""
     cleaned = validate_breakdown_config(config)
     period = cleaned["period"]
-    start, end, _previous_start, _previous_end = _window(period, now)
     source = resolve_source(request, cleaned["source"], period)
     group_label = GROUP_BY_LABELS[cleaned["group_by"]]
     subtitle = f"{source.label} · {PERIOD_LABELS[period]} · {group_label}"
     if source.no_subscriptions or source.queryset is None:
         return _empty_payload(EMPTY_SUBSCRIPTIONS, subtitle)
 
-    queryset = source.queryset.filter(created_at__gte=start, created_at__lt=end)
+    queryset = source.queryset
+    if period != ALL_TIME:
+        start, end, _previous_start, _previous_end = _window(period, now)
+        queryset = queryset.filter(created_at__gte=start, created_at__lt=end)
     if not queryset.exists():
         return _empty_payload(EMPTY_PERIOD, subtitle)
 
@@ -739,7 +799,7 @@ def build_breakdown(request, config, now=None):
     return {
         "empty_message": None,
         "subtitle": subtitle,
-        "interval": period_interval(period),
+        "interval": PERIOD_INTERVALS.get(period),
         "chart": {
             "chart": chart,
             "labels": labels,
@@ -754,6 +814,7 @@ def build_breakdown(request, config, now=None):
                 }
             ],
             "center_total": center_total,
+            "legend": cleaned["legend"],
         },
         "links": links,
         "multi_match_note": MULTI_MATCH_NOTE if group_by in RANKED_GROUPS else None,

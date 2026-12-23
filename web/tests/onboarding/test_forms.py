@@ -237,45 +237,134 @@ def test_clean_selected_subscriptions_skips_empty_or_non_strings(db):
     assert form.cleaned_data["selected_subscriptions"] == ["python"]
 
 
+BASE_DATA = {"organization": "myorga", "project": "myproject"}
+
+
 def test_clean_email_required_when_notifications_enabled(db):
-    """When enable_email_notification is True, notification_email is required."""
+    """With the email channel, notification_email is required."""
     form = OnboardingForm(
         data={
-            "organization": "myorga",
-            "project": "myproject",
-            "enable_email_notification": "1",
+            **BASE_DATA,
+            "enable_notification": "1",
+            "notification_type": "email",
             "notification_email": "",
         }
     )
     assert not form.is_valid()
-    assert "Email is required when enabling notifications" in str(
-        form.errors["notification_email"]
-    )
+    assert form.errors["notification_email"] == ["Email is required."]
 
 
-def test_clean_email_not_required_when_notifications_disabled(db):
-    """When enable_email_notification is False, notification_email can be empty."""
+def test_clean_channel_fields_not_required_when_notifications_disabled(db):
+    """When notifications are disabled, no channel field is required."""
     form = OnboardingForm(
         data={
-            "organization": "myorga",
-            "project": "myproject",
-            "enable_email_notification": "",
+            **BASE_DATA,
+            "enable_notification": "",
+            "notification_type": "slack",
+            "severity": "custom",
+        }
+    )
+    assert form.is_valid(), form.errors
+
+
+def test_clean_defaults_when_notifications_enabled(db):
+    """Missing channel and severity default to email and all CVEs."""
+    form = OnboardingForm(
+        data={
+            **BASE_DATA,
+            "enable_notification": "1",
+            "notification_email": "alerts@example.com",
+        }
+    )
+    assert form.is_valid(), form.errors
+    assert form.cleaned_data["notification_type"] == "email"
+    assert form.cleaned_data["severity"] == "all"
+    assert form.get_cvss_threshold() is None
+
+
+def test_clean_only_requires_the_selected_channel_field(db):
+    """The Slack channel does not require the email or webhook fields."""
+    form = OnboardingForm(
+        data={
+            **BASE_DATA,
+            "enable_notification": "1",
+            "notification_type": "slack",
+            "slack_webhook_url": "https://93.184.216.34/hook",
             "notification_email": "",
         }
     )
     assert form.is_valid(), form.errors
 
 
-def test_clean_defaults_cvss_when_notifications_enabled_without_score(db):
-    """Missing CVSS fields default to v3.1 / 0 when notifications are enabled."""
+@pytest.mark.parametrize(
+    "field,notification_type",
+    [("slack_webhook_url", "slack"), ("webhook_url", "webhook")],
+)
+def test_clean_rejects_unsafe_urls(db, field, notification_type):
+    """Slack and webhook URLs targeting private addresses are rejected."""
     form = OnboardingForm(
         data={
-            "organization": "myorga",
-            "project": "myproject",
-            "enable_email_notification": "1",
+            **BASE_DATA,
+            "enable_notification": "1",
+            "notification_type": notification_type,
+            field: "https://localhost:5000",
+        }
+    )
+    assert not form.is_valid()
+    assert form.errors[field] == ["This URL is not allowed."]
+
+
+def test_clean_rejects_unknown_severity(db):
+    """A severity outside the predefined choices is rejected."""
+    form = OnboardingForm(
+        data={
+            **BASE_DATA,
+            "enable_notification": "1",
             "notification_email": "alerts@example.com",
+            "severity": "medium",
+        }
+    )
+    assert not form.is_valid()
+    assert "severity" in form.errors
+
+
+@pytest.mark.parametrize("value", ["-1", "11"])
+def test_clean_rejects_out_of_range_custom_threshold(db, value):
+    """A custom CVSS threshold outside 0-10 is rejected."""
+    form = OnboardingForm(
+        data={
+            **BASE_DATA,
+            "enable_notification": "1",
+            "notification_email": "alerts@example.com",
+            "severity": "custom",
+            "custom_cvss_min": value,
+        }
+    )
+    assert not form.is_valid()
+    assert "custom_cvss_min" in form.errors
+    assert form.errors["custom_cvss_min"] != ["A CVSS threshold is required."]
+
+
+@pytest.mark.parametrize(
+    "severity,custom,expected",
+    [
+        ("all", "", None),
+        ("high", "", 7),
+        ("critical", "", 9),
+        ("custom", "4", 4),
+        ("high", "4", 7),
+    ],
+)
+def test_get_cvss_threshold(db, severity, custom, expected):
+    """Each severity maps to its CVSS threshold, or None for all CVEs."""
+    form = OnboardingForm(
+        data={
+            **BASE_DATA,
+            "enable_notification": "1",
+            "notification_email": "alerts@example.com",
+            "severity": severity,
+            "custom_cvss_min": custom,
         }
     )
     assert form.is_valid(), form.errors
-    assert form.cleaned_data["cvss_min"] == 0
-    assert form.cleaned_data["cvss_version"] == "v3.1"
+    assert form.get_cvss_threshold() == expected

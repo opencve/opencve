@@ -14,6 +14,7 @@ from dashboards.chart_data import (
     RANKED_BAR_COLOR,
     SEVERITY_COLORS,
     SEVERITY_LABELS,
+    SOURCE_CHOICES,
     accessible_active_projects,
     accessible_views,
     bucket_starts,
@@ -21,6 +22,7 @@ from dashboards.chart_data import (
     build_trend,
     chart_json,
     default_chart,
+    legend_form_value,
     normalize_series,
     normalize_source,
     period_interval,
@@ -98,6 +100,10 @@ def test_clean_period_and_window():
     assert chart_data._clean_period("") == "90d"
     with pytest.raises(ValueError, match="Invalid period"):
         chart_data._clean_period("1y")
+    with pytest.raises(ValueError, match="Invalid period"):
+        chart_data._clean_period("all")
+    assert chart_data._clean_period("all", chart_data.BREAKDOWN_PERIODS) == "all"
+    assert chart_data._clean_period(None, chart_data.BREAKDOWN_PERIODS, "all") == "all"
 
     start, end, previous_start, previous_end = chart_data._window("7d", NOW)
     assert end == NOW
@@ -149,8 +155,8 @@ def test_normalize_series_from_stored_config():
 
 
 def test_series_form_rows():
-    """The trend form shows one empty row for a new widget and the stored rows otherwise."""
-    empty_row = [{"type": "view", "view_id": "", "project_id": ""}]
+    """The trend form shows one organization row for a new widget and the stored rows otherwise."""
+    empty_row = [{"type": "organization", "view_id": "", "project_id": ""}]
     assert series_form_rows({}) == empty_row
     assert series_form_rows(None) == empty_row
     assert series_form_rows({"series": "broken"}) == empty_row
@@ -183,9 +189,24 @@ def test_normalize_source():
         normalize_source({})
 
 
+def test_source_choices():
+    """Sources are offered as Organization, Project then View, each with its help text."""
+    assert [choice["value"] for choice in SOURCE_CHOICES] == [
+        "organization",
+        "project",
+        "view",
+    ]
+    assert [choice["label"] for choice in SOURCE_CHOICES] == [
+        "Organization",
+        "Project",
+        "View",
+    ]
+    assert all(choice["help"].startswith("Include CVEs") for choice in SOURCE_CHOICES)
+
+
 def test_source_form_values():
-    """The breakdown form preselects the stored source, or an empty saved view."""
-    empty = {"type": "view", "view_id": "", "project_id": ""}
+    """The breakdown form preselects the stored source, or organization for a new widget."""
+    empty = {"type": "organization", "view_id": "", "project_id": ""}
     assert source_form_values({}) == empty
     assert source_form_values(None) == empty
     assert source_form_values({"source": {"type": "query"}}) == empty
@@ -205,6 +226,7 @@ def test_validate_trend_config_from_form_fields():
         "series": [{"type": "organization"}],
         "period": "90d",
         "compare_previous": True,
+        "legend": "auto",
     }
 
     several = validate_trend_config(
@@ -220,6 +242,18 @@ def test_validate_trend_config_from_form_fields():
 
     with pytest.raises(ValueError, match="at least one series"):
         validate_trend_config({})
+    with pytest.raises(ValueError, match="Invalid period"):
+        validate_trend_config({"series_type": "organization", "period": "all"})
+
+
+def test_validate_breakdown_config_period():
+    """Breakdowns accept every trend period plus All time, and default to All time."""
+    base = {"source_type": "organization", "group_by": "kev"}
+    assert validate_breakdown_config(base)["period"] == "all"
+    for period in ("7d", "15d", "30d", "90d", "365d", "all"):
+        assert validate_breakdown_config({**base, "period": period})["period"] == period
+    with pytest.raises(ValueError, match="Invalid period"):
+        validate_breakdown_config({**base, "period": "2y"})
 
 
 def test_validate_breakdown_config_chart_and_limit():
@@ -248,6 +282,34 @@ def test_validate_breakdown_config_chart_and_limit():
         validate_breakdown_config({**base})
 
 
+def test_validate_configs_legend():
+    """Both widgets default to an auto legend, and unknown positions are refused."""
+    trend = {"series_type": "organization"}
+    breakdown = {"source_type": "organization", "group_by": "cvss31"}
+
+    assert validate_trend_config(trend)["legend"] == "auto"
+    assert validate_breakdown_config(breakdown)["legend"] == "auto"
+    for legend in ("auto", "top", "bottom", "left", "right", "hidden"):
+        assert validate_trend_config({**trend, "legend": legend})["legend"] == legend
+        assert (
+            validate_breakdown_config({**breakdown, "legend": legend})["legend"]
+            == legend
+        )
+
+    with pytest.raises(ValueError, match="Invalid legend"):
+        validate_trend_config({**trend, "legend": "center"})
+    with pytest.raises(ValueError, match="Invalid legend"):
+        validate_breakdown_config({**breakdown, "legend": "center"})
+
+
+def test_legend_form_value():
+    """The config forms preselect the stored legend, or the widget default."""
+    assert legend_form_value({}, "bottom") == "bottom"
+    assert legend_form_value(None, "right") == "right"
+    assert legend_form_value({"legend": "center"}, "right") == "right"
+    assert legend_form_value({"legend": "top"}, "right") == "top"
+
+
 def test_matching_query():
     """Search links add the period to the view query, or search the project."""
     assert (
@@ -259,6 +321,19 @@ def test_matching_query():
         == "project:opencve-app AND created<=7d"
     )
     assert chart_data._matching_query("organization", "Org", "", "7d") is None
+
+
+def test_matching_query_all_time():
+    """All time search links keep the source filter without any date filter."""
+    assert (
+        chart_data._matching_query("view", "My view", "vendor:a OR vendor:b", "all")
+        == "(vendor:a OR vendor:b)"
+    )
+    assert (
+        chart_data._matching_query("project", "opencve-app", "", "all")
+        == "project:opencve-app"
+    )
+    assert chart_data._matching_query("organization", "Org", "", "all") is None
 
 
 # Buckets
@@ -617,6 +692,7 @@ def test_build_trend_single_organization_series(
     assert payload["chart"]["chart"] == "area"
     assert payload["chart"]["datasets"][0]["fill"] is True
     assert payload["chart"]["datasets"][0]["label"] == "Organization subscriptions"
+    assert payload["chart"]["legend"] == "auto"
     assert payload["links"] == []
 
 
@@ -647,7 +723,13 @@ def test_build_breakdown_chart_options(
         )
         donut = build_breakdown(
             request,
-            {"source": source, "period": "30d", "group_by": "vendor", "chart": "donut"},
+            {
+                "source": source,
+                "period": "30d",
+                "group_by": "vendor",
+                "chart": "donut",
+                "legend": "top",
+            },
         )
 
     assert bars["subtitle"] == "infra · Last 30 days · CVSS 3.1"
@@ -658,4 +740,62 @@ def test_build_breakdown_chart_options(
     assert donut["chart"]["labels"] == ["apache", "nginx"]
     assert donut["chart"]["center_total"] == 2
     assert donut["chart"]["datasets"][0]["colors"] == list(DONUT_PALETTE[:2])
+    assert donut["chart"]["legend"] == "top"
     assert donut["multi_match_note"]
+
+
+@pytest.mark.django_db
+def test_build_breakdown_all_time(create_user, create_organization, create_project):
+    """All time counts every CVE of the source, however old, and links without a date."""
+    user = create_user()
+    org = create_organization("chart-breakdown-all", user=user)
+    project = create_project(name="infra", organization=org, vendors=["apache"])
+    _cve(
+        "CVE-2018-5801",
+        datetime(2018, 3, 1, tzinfo=dt_timezone.utc),
+        vendors=["apache"],
+        metrics=_cvss31(9.8),
+    )
+    _cve("CVE-2026-5802", vendors=["apache"], metrics=_cvss31(5.0))
+    _cve("CVE-2026-5803", vendors=["nginx"], metrics=_cvss31(7.5))
+    request = _request(user, org)
+    config = {
+        "source": {"type": "project", "id": str(project.id)},
+        "group_by": "cvss31",
+        "chart": "vertical_bar",
+    }
+
+    with patch("dashboards.chart_data.timezone.now", return_value=NOW):
+        all_time = build_breakdown(request, {**config, "period": "all"})
+        last_year = build_breakdown(request, {**config, "period": "365d"})
+
+    assert all_time["subtitle"] == "infra · All time · CVSS 3.1"
+    assert all_time["chart"]["datasets"][0]["data"] == [1, 0, 1, 0, 0]
+    assert all_time["interval"] is None
+    assert unquote(all_time["links"][0]["url"]).endswith("?q=project:infra")
+    assert last_year["chart"]["datasets"][0]["data"] == [0, 0, 1, 0, 0]
+
+
+@pytest.mark.django_db
+def test_build_breakdown_all_time_empty_states(
+    create_user, create_organization, create_project
+):
+    """All time still reports missing subscriptions and sources without any CVE."""
+    user = create_user()
+    org = create_organization("chart-breakdown-all-empty", user=user)
+    bare = create_project(name="bare", organization=org)
+    quiet = create_project(name="quiet", organization=org, vendors=["missing"])
+    request = _request(user, org)
+
+    def breakdown(project):
+        return build_breakdown(
+            request,
+            {
+                "source": {"type": "project", "id": str(project.id)},
+                "period": "all",
+                "group_by": "kev",
+            },
+        )
+
+    assert breakdown(bare)["empty_message"] == EMPTY_SUBSCRIPTIONS
+    assert breakdown(quiet)["empty_message"] == EMPTY_PERIOD

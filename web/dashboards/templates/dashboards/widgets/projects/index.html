@@ -1,5 +1,5 @@
+{% if projects %}
 <div class="table-responsive">
-    {% if projects %}
     <table class="table table-hover table-striped">
         <thead>
             <tr>
@@ -18,11 +18,8 @@
         {% endfor %}
         </tbody>
     </table>
-    {% else %}
-    <p class="alert alert-info">
-        You don’t have any projects yet.
-        <br />
-        Create one by <a href="{% url 'create_project' org_name=organization.name %}">clicking here</a>.
-    </p>
-    {% endif %}
 </div>
+{% else %}
+{% url 'create_project' org_name=organization.name as create_project_url %}
+{% include "dashboards/widgets/includes/empty_state.html" with icon="folder" title="Create your first project" text="Projects group the technologies you monitor and their alerts." action_url=create_project_url action_label="Create a project" only %}
+{% endif %}

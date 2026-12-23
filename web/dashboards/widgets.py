@@ -1,6 +1,7 @@
 from django.db import models
 from django.db.models import Exists, OuterRef, Prefetch
 from django.template.loader import render_to_string
+from django.urls import reverse
 
 from changes.models import Change, Report
 from cves.models import Cve
@@ -16,17 +17,27 @@ from projects.services.subscriptions import (
 from projects.utils import build_report_listing_summary
 from users.models import User
 from dashboards.chart_data import (
+    ALL_TIME,
+    BREAKDOWN_DEFAULT_LEGEND,
+    BREAKDOWN_DEFAULT_PERIOD,
+    BREAKDOWN_PERIODS,
+    EMPTY_SUBSCRIPTIONS,
     GROUP_BY,
     GROUP_BY_LABELS,
     INTERVAL_HINTS,
+    LEGEND_LABELS,
+    LEGENDS,
     LIMITS,
     PERIOD_LABELS,
     PERIODS,
+    SOURCE_CHOICES,
+    TREND_DEFAULT_LEGEND,
     accessible_active_projects,
     accessible_views,
     build_breakdown,
     build_trend,
     chart_json,
+    legend_form_value,
     period_interval,
     series_form_rows,
     source_form_values,
@@ -34,6 +45,22 @@ from dashboards.chart_data import (
     validate_trend_config,
     resolve_source,
 )
+
+
+def _explore_project_cves_url(request, project_id=""):
+    """Vulnerabilities page of the only matching project, or the projects list."""
+    organization = request.current_organization
+    projects = accessible_projects(request.user, organization).filter(active=True)
+    if project_id:
+        projects = projects.filter(id=project_id)
+
+    names = list(projects.values_list("name", flat=True)[:2])
+    if len(names) == 1:
+        return reverse(
+            "project_vulnerabilities",
+            kwargs={"org_name": organization.name, "project_name": names[0]},
+        )
+    return reverse("list_projects", kwargs={"org_name": organization.name})
 
 
 def list_widgets():
@@ -293,7 +320,7 @@ class ProjectCvesWidget(Widget):
 
         vendors = project.subscriptions["vendors"] + project.subscriptions["products"]
         if not vendors:
-            return self.render_index(project=project, cves=[])
+            return self.render_index(project=project, cves=[], no_subscriptions=True)
 
         cves = (
             Cve.objects.order_by("-updated_at")
@@ -431,7 +458,8 @@ class MyAssignedCvesWidget(Widget):
             .select_related("cve", "project", "assignee")
             .order_by("-cve__updated_at")[:20]
         )
-        return self.render_index(trackers=trackers)
+        explore_url = None if trackers else _explore_project_cves_url(self.request)
+        return self.render_index(trackers=trackers, explore_url=explore_url)
 
 
 class AssignmentCvesWidget(Widget):
@@ -539,7 +567,7 @@ class AssignmentCvesWidget(Widget):
         project_id = self.configuration.get("project_id", "")
         if project_id:
             if project_id not in {str(pk) for pk in accessible_ids}:
-                return self.render_index(trackers=[])
+                return self._render_trackers([])
             projects_qs = accessible_projects(
                 self.request.user, self.request.current_organization
             ).filter(id=project_id)
@@ -635,7 +663,43 @@ class AssignmentCvesWidget(Widget):
             trackers, key=lambda tracker: tracker.cve.updated_at, reverse=True
         )[:20]
 
-        return self.render_index(trackers=trackers)
+        return self._render_trackers(trackers)
+
+    def _render_trackers(self, trackers):
+        explore_url = (
+            None
+            if trackers
+            else _explore_project_cves_url(
+                self.request, self.configuration.get("project_id", "")
+            )
+        )
+        return self.render_index(trackers=trackers, explore_url=explore_url)
+
+
+BREAKDOWN_EMPTY_ICONS = {
+    "donut": "pie",
+    "vertical_bar": "bar",
+    "horizontal_bar": "ranking",
+}
+BREAKDOWN_EMPTY_CAPTIONS = {
+    "severity_highest": "Severity distribution",
+    "cvss31": "Severity distribution",
+    "cvss40": "Severity distribution",
+    "kev": "KEV distribution",
+    "vendor": "Top vendors",
+    "product": "Top products",
+    "cwe": "Top weaknesses",
+}
+
+
+def _empty_period_hint(config):
+    if config["period"] == ALL_TIME:
+        return "No CVEs match this source yet."
+    return f"Nothing published in the {PERIOD_LABELS[config['period']].lower()}."
+
+
+def _legend_choices():
+    return [{"value": item, "label": LEGEND_LABELS[item]} for item in LEGENDS]
 
 
 class CveTrendWidget(Widget):
@@ -666,6 +730,7 @@ class CveTrendWidget(Widget):
         return self.render_config(
             views=accessible_views(self.request),
             projects=accessible_active_projects(self.request),
+            source_choices=SOURCE_CHOICES,
             series_rows=series_form_rows(self.raw_config),
             period_choices=[
                 {"value": item, "label": PERIOD_LABELS[item]} for item in PERIODS
@@ -673,12 +738,18 @@ class CveTrendWidget(Widget):
             selected_period=period,
             interval_hint=INTERVAL_HINTS[period_interval(period)],
             compare_previous=bool(self._form_config().get("compare_previous")),
+            legend_choices=_legend_choices(),
+            selected_legend=legend_form_value(self.raw_config, TREND_DEFAULT_LEGEND),
         )
 
     def index(self):
         payload = build_trend(self.request, self.configuration)
         return self.render_index(
             empty_message=payload["empty_message"],
+            no_subscriptions=payload["empty_message"] == EMPTY_SUBSCRIPTIONS,
+            empty_icon="trend",
+            empty_caption="Vulnerability trends",
+            empty_hint=_empty_period_hint(self.configuration),
             subtitle=payload["subtitle"],
             chart_json=chart_json(payload["chart"]),
             links=payload["links"],
@@ -703,9 +774,9 @@ class CveBreakdownWidget(Widget):
         return self.raw_config if isinstance(self.raw_config, dict) else {}
 
     def _form_period(self):
-        period = self._form_config().get("period") or "90d"
-        if period not in PERIODS:
-            return "90d"
+        period = self._form_config().get("period") or BREAKDOWN_DEFAULT_PERIOD
+        if period not in BREAKDOWN_PERIODS:
+            return BREAKDOWN_DEFAULT_PERIOD
         return period
 
     def config(self):
@@ -726,9 +797,11 @@ class CveBreakdownWidget(Widget):
         return self.render_config(
             views=accessible_views(self.request),
             projects=accessible_active_projects(self.request),
+            source_choices=SOURCE_CHOICES,
             source=source_form_values(raw),
             period_choices=[
-                {"value": item, "label": PERIOD_LABELS[item]} for item in PERIODS
+                {"value": item, "label": PERIOD_LABELS[item]}
+                for item in BREAKDOWN_PERIODS
             ],
             selected_period=period,
             group_choices=[
@@ -738,12 +811,18 @@ class CveBreakdownWidget(Widget):
             selected_chart=chart,
             limits=LIMITS,
             selected_limit=limit,
+            legend_choices=_legend_choices(),
+            selected_legend=legend_form_value(raw, BREAKDOWN_DEFAULT_LEGEND),
         )
 
     def index(self):
         payload = build_breakdown(self.request, self.configuration)
         return self.render_index(
             empty_message=payload["empty_message"],
+            no_subscriptions=payload["empty_message"] == EMPTY_SUBSCRIPTIONS,
+            empty_icon=BREAKDOWN_EMPTY_ICONS[self.configuration["chart"]],
+            empty_caption=BREAKDOWN_EMPTY_CAPTIONS[self.configuration["group_by"]],
+            empty_hint=_empty_period_hint(self.configuration),
             subtitle=payload["subtitle"],
             chart_json=chart_json(payload["chart"]),
             links=payload["links"],

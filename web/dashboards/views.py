@@ -34,6 +34,11 @@ class DashboardView(TemplateView):
             return context
 
         context["widgets"] = sorted(list_widgets().values(), key=lambda x: x["name"])
+        context["show_welcome_banner"] = (
+            not self.request.current_organization.get_projects_vendors(
+                self.request.user
+            )
+        )
 
         # Retrieve the list of dashboards
         dashboards_qs = Dashboard.objects.filter(

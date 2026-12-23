@@ -4,16 +4,33 @@ from crispy_forms.bootstrap import FormActions
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import HTML, Layout, Submit
 from django import forms
+from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 
-from cves.constants import CVSS_VERSIONS, PRODUCT_SEPARATOR
+from cves.constants import PRODUCT_SEPARATOR
 from cves.models import Product, Vendor
 from opencve.validators import slug_regex_validator
 from organizations.services.organizations import validate_organization_name
+from projects.services.notifications import validate_notification_outbound_url
 from projects.services.projects import validate_project_name
 
 
 MAX_SUBSCRIPTIONS = 5
+
+NOTIFICATION_TYPE_CHOICES = [
+    ("email", "Email"),
+    ("slack", "Slack"),
+    ("webhook", "Webhook"),
+]
+
+SEVERITY_CHOICES = [
+    ("all", "All matching CVEs"),
+    ("high", "High & Critical (CVSS ≥ 7.0)"),
+    ("critical", "Critical only (CVSS ≥ 9.0)"),
+    ("custom", "Custom CVSS threshold"),
+]
+
+SEVERITY_THRESHOLDS = {"high": 7, "critical": 9}
 
 
 class OnboardingForm(forms.Form):
@@ -25,31 +42,38 @@ class OnboardingForm(forms.Form):
     selected_subscriptions = forms.CharField(required=False, widget=forms.HiddenInput())
 
     # Step 3
-    enable_email_notification = forms.BooleanField(required=False, initial=False)
-    notification_email = forms.EmailField(required=False)
-    cvss_version = forms.ChoiceField(
-        choices=CVSS_VERSIONS,
+    enable_notification = forms.BooleanField(required=False, initial=True)
+    notification_type = forms.ChoiceField(
+        choices=NOTIFICATION_TYPE_CHOICES,
         required=False,
-        initial="v3.1",
+        initial="email",
     )
-    cvss_min = forms.IntegerField(
+    notification_email = forms.EmailField(required=False)
+    slack_webhook_url = forms.URLField(required=False, assume_scheme="https")
+    webhook_url = forms.URLField(
+        required=False, assume_scheme="http" if settings.DEBUG else "https"
+    )
+    severity = forms.ChoiceField(
+        choices=SEVERITY_CHOICES,
         required=False,
-        initial=0,
+        initial="all",
+    )
+    custom_cvss_min = forms.IntegerField(
+        required=False,
+        initial=5,
         min_value=0,
-        max_value=9,
+        max_value=10,
     )
 
     def __init__(self, *args, **kwargs):
         super(OnboardingForm, self).__init__(*args, **kwargs)
-        self.fields["organization"].widget.attrs["placeholder"] = "Acme"
+        self.fields["organization"].widget.attrs["placeholder"] = "e.g. Acme"
         self.fields["organization"].help_text = (
-            "The organization is the main place to manage members and projects. "
-            "Tip: if you don't have one, you can use your username instead."
+            "Manage your projects and team members in one place."
         )
-        self.fields["project"].widget.attrs["placeholder"] = "Default"
+        self.fields["project"].widget.attrs["placeholder"] = "e.g. infrastructure"
         self.fields["project"].help_text = (
-            "Projects let you organize your subscriptions and notifications "
-            "based on your own categories."
+            "Group the technologies you want to monitor and configure your alerts."
         )
         self.helper = FormHelper()
         self.helper.form_tag = True
@@ -57,15 +81,18 @@ class OnboardingForm(forms.Form):
             "organization",
             "project",
             "selected_subscriptions",
-            "enable_email_notification",
+            "enable_notification",
+            "notification_type",
             "notification_email",
-            "cvss_version",
-            "cvss_min",
+            "slack_webhook_url",
+            "webhook_url",
+            "severity",
+            "custom_cvss_min",
             FormActions(
                 HTML(
                     """<a href="{% url 'settings_profile' %}" class="btn btn-default">Settings</a>"""
                 ),
-                Submit("save", "Finish account creation", css_class="pull-right"),
+                Submit("save", "Go to dashboard", css_class="pull-right"),
             ),
         )
 
@@ -126,18 +153,52 @@ class OnboardingForm(forms.Form):
 
         return result
 
+    def _clean_outbound_url(self, field):
+        url = self.cleaned_data.get(field)
+        if not url:
+            return url
+        try:
+            return validate_notification_outbound_url(url)
+        except DjangoValidationError as exc:
+            raise forms.ValidationError(list(exc.messages)) from exc
+
+    def clean_slack_webhook_url(self):
+        return self._clean_outbound_url("slack_webhook_url")
+
+    def clean_webhook_url(self):
+        return self._clean_outbound_url("webhook_url")
+
     def clean(self):
         data = super().clean()
-        if data.get("enable_email_notification"):
-            if not data.get("notification_email"):
-                self.add_error(
-                    "notification_email",
-                    forms.ValidationError(
-                        "Email is required when enabling notifications."
-                    ),
-                )
-            if data.get("cvss_min") is None:
-                data["cvss_min"] = 0
-            if not data.get("cvss_version"):
-                data["cvss_version"] = "v3.1"
+        if not data.get("enable_notification"):
+            return data
+
+        if not data.get("notification_type"):
+            data["notification_type"] = "email"
+        if not data.get("severity"):
+            data["severity"] = "all"
+
+        required_fields = {
+            "email": ("notification_email", "Email is required."),
+            "slack": ("slack_webhook_url", "Slack webhook URL is required."),
+            "webhook": ("webhook_url", "Webhook URL is required."),
+        }
+        field, message = required_fields[data["notification_type"]]
+        if not data.get(field) and field not in self.errors:
+            self.add_error(field, message)
+
+        if (
+            data["severity"] == "custom"
+            and data.get("custom_cvss_min") is None
+            and "custom_cvss_min" not in self.errors
+        ):
+            self.add_error("custom_cvss_min", "A CVSS threshold is required.")
+
         return data
+
+    def get_cvss_threshold(self):
+        """Return the CVSS threshold for the chosen severity, or None for all CVEs."""
+        severity = self.cleaned_data.get("severity") or "all"
+        if severity == "custom":
+            return self.cleaned_data["custom_cvss_min"]
+        return SEVERITY_THRESHOLDS.get(severity)

@@ -1,8 +1,8 @@
 <div class="cve-chart-series-row form-inline" style="margin-bottom: 8px;">
     <select class="form-control cve-chart-series-type" name="series_type">
-        <option value="view" {% if row.type == "view" %}selected{% endif %}>Saved view</option>
-        <option value="project" {% if row.type == "project" %}selected{% endif %}>Project</option>
-        <option value="organization" {% if row.type == "organization" %}selected{% endif %}>Organization subscriptions</option>
+        {% for choice in source_choices %}
+        <option value="{{ choice.value }}" data-help="{{ choice.help }}" {% if row.type == choice.value %}selected{% endif %}>{{ choice.label }}</option>
+        {% endfor %}
     </select>
     <select class="form-control cve-chart-series-view" name="series_view_id">
         <option value=""></option>
@@ -17,4 +17,5 @@
         {% endfor %}
     </select>
     <button type="button" class="btn btn-default btn-sm cve-chart-remove-series">Remove</button>
+    <p class="help-block cve-chart-source-help">{% for choice in source_choices %}{% if row.type == choice.value %}{{ choice.help }}{% endif %}{% endfor %}</p>
 </div>

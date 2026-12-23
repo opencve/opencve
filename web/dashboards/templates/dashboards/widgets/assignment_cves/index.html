@@ -57,5 +57,5 @@
     </table>
 </div>
 {% else %}
-<p class="alert alert-info">No CVEs found.</p>
+{% include "dashboards/widgets/includes/tracking_empty_state.html" with explore_url=explore_url only %}
 {% endif %}

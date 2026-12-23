@@ -27,6 +27,7 @@
 </div>
 {% endif %}
 
+{% if cves %}
 <div class="table-responsive">
     <table class="table">
         <thead>
@@ -58,12 +59,6 @@
                     <small class="text-muted">{{ cve.description }}</small>
                 </td>
             </tr>
-            {% empty %}
-            <tr>
-                <td colspan="3" class="text-center">
-                    <p class="alert alert-info">No CVEs found.</p>
-                </td>
-            </tr>
             {% endfor %}
         </tbody>
     </table>
@@ -72,6 +67,9 @@
 <p class="center">
     <a class="btn btn-default btn-sm" href="{% url 'cves' %}?q={{ view.query }}">View All CVEs</a>
 </p>
+{% else %}
+{% include "dashboards/widgets/includes/empty_state.html" with icon="search" title="No matching CVEs" text="No CVEs match the query of this view yet." only %}
+{% endif %}
 
 <script>
 $(function() {

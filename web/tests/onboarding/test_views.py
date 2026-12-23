@@ -76,6 +76,17 @@ def test_onboarding_get_initial_notification_email_prefilled(auth_client, create
     assert email_input.get("value") == "john@example.com"
 
 
+def test_onboarding_get_initial_project_prefilled(auth_client, create_user):
+    """get_initial() pre-fills the project name, the organization stays empty."""
+    user = create_user(username="john", email="john@example.com")
+    client = auth_client(user)
+
+    response = client.get(reverse("onboarding"))
+    soup = BeautifulSoup(response.content, features="html.parser")
+    assert soup.find("input", {"name": "project"}).get("value") == "my-stack"
+    assert soup.find("input", {"name": "organization"}).get("value") == ""
+
+
 @freeze_time("2024-01-01")
 def test_onboarding_valid_form_minimal(auth_client, create_user):
     """Complete onboarding with only organization and project (no subscriptions, no notification)."""
@@ -89,9 +100,7 @@ def test_onboarding_valid_form_minimal(auth_client, create_user):
             "organization": "myorga",
             "project": "myproject",
             "selected_subscriptions": "[]",
-            "enable_email_notification": "",
-            "cvss_version": "v3.1",
-            "cvss_min": "0",
+            "enable_notification": "",
         },
         follow=True,
     )
@@ -136,8 +145,7 @@ def test_onboarding_duplicate_organization_name(
             "organization": "myorga",
             "project": "myproject",
             "selected_subscriptions": "[]",
-            "enable_email_notification": "",
-            "cvss31_min": "0",
+            "enable_notification": "",
         },
         follow=False,
     )
@@ -167,8 +175,7 @@ def test_onboarding_handles_organization_name_integrity_error(auth_client, creat
                 "organization": "myorga",
                 "project": "myproject",
                 "selected_subscriptions": "[]",
-                "enable_email_notification": "",
-                "cvss31_min": "0",
+                "enable_notification": "",
             },
             follow=False,
         )
@@ -196,9 +203,7 @@ def test_onboarding_valid_form_with_subscriptions(auth_client, create_user, db):
             "organization": "myorga",
             "project": "myproject",
             "selected_subscriptions": subscriptions,
-            "enable_email_notification": "",
-            "cvss_version": "v3.1",
-            "cvss_min": "0",
+            "enable_notification": "",
         },
         follow=True,
     )
@@ -226,9 +231,7 @@ def test_onboarding_form_valid_subscriptions_only_vendors(auth_client, create_us
             "organization": "myorga",
             "project": "myproject",
             "selected_subscriptions": json.dumps(["python", "linux"]),
-            "enable_email_notification": "",
-            "cvss_version": "v3.1",
-            "cvss_min": "0",
+            "enable_notification": "",
         },
         follow=True,
     )
@@ -255,9 +258,7 @@ def test_onboarding_form_valid_subscriptions_only_products(
             "organization": "myorga",
             "project": "myproject",
             "selected_subscriptions": json.dumps([f"python{PRODUCT_SEPARATOR}django"]),
-            "enable_email_notification": "",
-            "cvss_version": "v3.1",
-            "cvss_min": "0",
+            "enable_notification": "",
         },
         follow=True,
     )
@@ -272,7 +273,7 @@ def test_onboarding_form_valid_subscriptions_only_products(
 
 @freeze_time("2024-01-01")
 def test_onboarding_form_valid_notification_linked_to_project(auth_client, create_user):
-    """form_valid: when enable_email_notification is True, Notification is created and linked to project."""
+    """form_valid: when enable_notification is True, Notification is created and linked to project."""
     user = create_user(username="john", email="john@doe.com")
     client = auth_client(user)
     url = reverse("onboarding")
@@ -283,10 +284,10 @@ def test_onboarding_form_valid_notification_linked_to_project(auth_client, creat
             "organization": "myorga",
             "project": "myproject",
             "selected_subscriptions": "[]",
-            "enable_email_notification": "1",
+            "enable_notification": "1",
+            "notification_type": "email",
             "notification_email": "alerts@example.com",
-            "cvss_version": "v3.1",
-            "cvss_min": "7",
+            "severity": "high",
         },
         follow=True,
     )
@@ -318,10 +319,10 @@ def test_onboarding_valid_form_with_notification(auth_client, create_user):
             "organization": "myorga",
             "project": "myproject",
             "selected_subscriptions": "[]",
-            "enable_email_notification": "1",
+            "enable_notification": "1",
+            "notification_type": "email",
             "notification_email": "alerts@example.com",
-            "cvss_version": "v3.1",
-            "cvss_min": "7",
+            "severity": "high",
         },
         follow=True,
     )
@@ -445,9 +446,7 @@ def test_onboarding_no_automation_created_without_notification(
             "organization": "myorga",
             "project": "myproject",
             "selected_subscriptions": "[]",
-            "enable_email_notification": "",
-            "cvss_version": "v3.1",
-            "cvss_min": "0",
+            "enable_notification": "",
         },
         follow=True,
     )
@@ -456,48 +455,16 @@ def test_onboarding_no_automation_created_without_notification(
     assert Notification.objects.count() == 0
 
 
-@freeze_time("2024-01-01")
-@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
-def test_onboarding_creates_automation_with_notification(auth_client, create_user):
-    """An alert automation is created and linked to the notification."""
-    user = create_user(username="john", email="john@doe.com")
-    client = auth_client(user)
-    url = reverse("onboarding")
+PUBLIC_URL = "https://93.184.216.34/hook"
 
-    response = client.post(
-        url,
-        data={
-            "organization": "myorga",
-            "project": "myproject",
-            "selected_subscriptions": "[]",
-            "enable_email_notification": "1",
-            "notification_email": "alerts@example.com",
-            "cvss_version": "v3.1",
-            "cvss_min": "7",
-        },
-        follow=True,
-    )
-    assert response.redirect_chain == [(reverse("home"), 302)]
+ALL_CVES_CONDITIONS = {
+    "operator": "OR",
+    "children": [{"operator": "AND", "children": []}],
+}
 
-    notification = Notification.objects.first()
-    assert notification is not None
 
-    automation = Automation.objects.first()
-    assert automation is not None
-    assert automation.name == "Recently published CVEs"
-    assert automation.trigger_type == Automation.TRIGGER_ALERT
-    assert automation.is_enabled is True
-    assert automation.project == notification.project
-
-    assert automation.configuration["triggers"] == ["cve_enters_project"]
-
-    actions = automation.configuration["actions"]
-    assert len(actions) == 1
-    assert actions[0]["type"] == "send_notification"
-    assert actions[0]["value"] == str(notification.id)
-
-    conditions = automation.configuration["conditions"]
-    assert conditions == {
+def _cvss_conditions(threshold):
+    return {
         "operator": "OR",
         "children": [
             {
@@ -505,100 +472,209 @@ def test_onboarding_creates_automation_with_notification(auth_client, create_use
                 "children": [
                     {
                         "type": "cvss_gte",
-                        "value": {"version": "v3.1", "value": 7},
+                        "value": {"version": "v3.1", "value": threshold},
                     }
                 ],
-            }
+            },
+            {
+                "operator": "AND",
+                "children": [
+                    {
+                        "type": "cvss_gte",
+                        "value": {"version": "v4.0", "value": threshold},
+                    }
+                ],
+            },
         ],
     }
 
 
-@freeze_time("2024-01-01")
-@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
-def test_onboarding_automation_stores_cvss_version(auth_client, create_user):
-    """The automation stores the selected CVSS version and minimum score."""
-    user = create_user(username="john", email="john@doe.com")
-    client = auth_client(user)
-    url = reverse("onboarding")
-
-    client.post(
-        url,
-        data={
-            "organization": "myorga",
-            "project": "myproject",
-            "selected_subscriptions": "[]",
-            "enable_email_notification": "1",
-            "notification_email": "alerts@example.com",
-            "cvss_version": "v4.0",
-            "cvss_min": "8",
-        },
-        follow=True,
-    )
-
-    automation = Automation.objects.first()
-    condition = automation.configuration["conditions"]["children"][0]["children"][0]
-    assert condition == {
-        "type": "cvss_gte",
-        "value": {"version": "v4.0", "value": 8},
-    }
-
-
-@freeze_time("2024-01-01")
-@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
-def test_onboarding_automation_linked_to_correct_project(auth_client, create_user):
-    """The automation is linked to the same project as the notification."""
-    user = create_user(username="john", email="john@doe.com")
-    client = auth_client(user)
-    url = reverse("onboarding")
-
-    client.post(
-        url,
-        data={
-            "organization": "myorga",
-            "project": "myproject",
-            "selected_subscriptions": "[]",
-            "enable_email_notification": "1",
-            "notification_email": "alerts@example.com",
-            "cvss_version": "v3.1",
-            "cvss_min": "0",
-        },
-        follow=True,
-    )
-
-    project = Project.objects.first()
-    automation = Automation.objects.first()
-    notification = Notification.objects.first()
-
-    assert automation.project == project
-    assert notification.project == project
-    assert automation.project == notification.project
-
-
-@freeze_time("2024-01-01")
-@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
-def test_onboarding_automation_defaults_missing_cvss_min_to_zero(
-    auth_client, create_user
-):
-    """Onboarding without cvss_min stores a numeric threshold of 0, not null."""
-    user = create_user(username="john", email="john@doe.com")
-    client = auth_client(user)
-
-    client.post(
+def _post_onboarding(client, **step3):
+    return client.post(
         reverse("onboarding"),
         data={
             "organization": "myorga",
             "project": "myproject",
             "selected_subscriptions": "[]",
-            "enable_email_notification": "1",
-            "notification_email": "alerts@example.com",
-            "cvss_version": "v3.1",
+            "enable_notification": "1",
+            **step3,
         },
         follow=True,
     )
 
+
+@freeze_time("2024-01-01")
+@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+def test_onboarding_creates_automation_with_notification(auth_client, create_user):
+    """An alert automation is created and linked to the notification."""
+    user = create_user(username="john", email="john@doe.com")
+    client = auth_client(user)
+
+    response = _post_onboarding(
+        client,
+        notification_type="email",
+        notification_email="alerts@example.com",
+        severity="high",
+    )
+    assert response.redirect_chain == [(reverse("home"), 302)]
+
+    project = Project.objects.first()
+    notification = Notification.objects.first()
     automation = Automation.objects.first()
-    condition = automation.configuration["conditions"]["children"][0]["children"][0]
-    assert condition == {
-        "type": "cvss_gte",
-        "value": {"version": "v3.1", "value": 0},
-    }
+    assert automation.name == "Vulnerability alerts"
+    assert automation.trigger_type == Automation.TRIGGER_ALERT
+    assert automation.is_enabled is True
+    assert automation.project == project
+    assert notification.project == project
+    assert automation.configuration["triggers"] == ["cve_enters_project"]
+    assert automation.configuration["actions"] == [
+        {"type": "send_notification", "value": str(notification.id)}
+    ]
+    assert automation.configuration["conditions"] == _cvss_conditions(7)
+
+
+@pytest.mark.parametrize(
+    "step3,expected",
+    [
+        ({}, ALL_CVES_CONDITIONS),
+        ({"severity": "all"}, ALL_CVES_CONDITIONS),
+        ({"severity": "high"}, _cvss_conditions(7)),
+        ({"severity": "critical"}, _cvss_conditions(9)),
+        ({"severity": "custom", "custom_cvss_min": "5"}, _cvss_conditions(5)),
+        ({"severity": "custom", "custom_cvss_min": "0"}, _cvss_conditions(0)),
+        # The custom threshold is ignored for predefined severities
+        ({"severity": "critical", "custom_cvss_min": "3"}, _cvss_conditions(9)),
+    ],
+)
+@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+def test_onboarding_automation_conditions_by_severity(
+    auth_client, create_user, step3, expected
+):
+    """Each severity choice maps to a CVSS 3.1 OR 4.0 conditions tree."""
+    user = create_user(username="john", email="john@doe.com")
+    client = auth_client(user)
+
+    _post_onboarding(
+        client,
+        notification_type="email",
+        notification_email="alerts@example.com",
+        **step3,
+    )
+
+    automation = Automation.objects.get()
+    assert automation.configuration["conditions"] == expected
+
+
+@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+def test_onboarding_defaults_to_email_channel(auth_client, create_user):
+    """Without notification_type, an email notification is created."""
+    user = create_user(username="john", email="john@doe.com")
+    client = auth_client(user)
+
+    _post_onboarding(client, notification_email="alerts@example.com")
+
+    notification = Notification.objects.get()
+    assert notification.type == "email"
+
+
+def test_onboarding_slack_notification(auth_client, create_user):
+    """Slack channel: enabled notification, no confirmation email."""
+    user = create_user(username="john", email="john@doe.com")
+    client = auth_client(user)
+
+    from django.core.mail import outbox
+
+    outbox.clear()
+    response = _post_onboarding(
+        client,
+        notification_type="slack",
+        slack_webhook_url=PUBLIC_URL,
+        notification_email="ignored@example.com",
+    )
+    assert response.redirect_chain == [(reverse("home"), 302)]
+
+    notification = Notification.objects.get()
+    assert notification.name == "Slack notifications"
+    assert notification.type == "slack"
+    assert notification.is_enabled is True
+    assert notification.configuration == {"extras": {"webhook_url": PUBLIC_URL}}
+    assert len(outbox) == 0
+
+    automation = Automation.objects.get()
+    assert automation.configuration["actions"] == [
+        {"type": "send_notification", "value": str(notification.id)}
+    ]
+
+    messages = [str(m) for m in get_messages(response.wsgi_request)]
+    assert any("Slack notification is active" in m for m in messages)
+
+
+def test_onboarding_webhook_notification(auth_client, create_user):
+    """Webhook channel: enabled notification with empty headers."""
+    user = create_user(username="john", email="john@doe.com")
+    client = auth_client(user)
+
+    from django.core.mail import outbox
+
+    outbox.clear()
+    response = _post_onboarding(
+        client, notification_type="webhook", webhook_url=PUBLIC_URL
+    )
+    assert response.redirect_chain == [(reverse("home"), 302)]
+
+    notification = Notification.objects.get()
+    assert notification.name == "Webhook notifications"
+    assert notification.type == "webhook"
+    assert notification.is_enabled is True
+    assert notification.configuration == {"extras": {"url": PUBLIC_URL, "headers": {}}}
+    assert len(outbox) == 0
+    assert Automation.objects.count() == 1
+
+
+@pytest.mark.parametrize(
+    "step3,field,error",
+    [
+        (
+            {"notification_type": "email", "notification_email": ""},
+            "notification_email",
+            "Email is required.",
+        ),
+        (
+            {"notification_type": "slack"},
+            "slack_webhook_url",
+            "Slack webhook URL is required.",
+        ),
+        (
+            {"notification_type": "webhook"},
+            "webhook_url",
+            "Webhook URL is required.",
+        ),
+        (
+            {"notification_type": "webhook", "webhook_url": "https://localhost:5000"},
+            "webhook_url",
+            "This URL is not allowed.",
+        ),
+        (
+            {
+                "notification_type": "email",
+                "notification_email": "alerts@example.com",
+                "severity": "custom",
+            },
+            "custom_cvss_min",
+            "A CVSS threshold is required.",
+        ),
+    ],
+)
+def test_onboarding_step3_validation_errors(
+    auth_client, create_user, step3, field, error
+):
+    """Invalid step 3 data re-renders the form and creates nothing."""
+    user = create_user(username="john", email="john@doe.com")
+    client = auth_client(user)
+
+    response = _post_onboarding(client, **step3)
+    assert response.status_code == 200
+    assert response.context["form"].errors[field] == [error]
+    assert Organization.objects.count() == 0
+    assert Notification.objects.count() == 0
+    assert Automation.objects.count() == 0

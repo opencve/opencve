@@ -63,6 +63,9 @@
 <p class="center">
     <a class="btn btn-default btn-sm" href="{% url 'cves' %}?q=project:{{ project.name }}">View All CVEs</a>
 </p>
+{% elif no_subscriptions %}
+{% url 'vendors' as vendors_url %}
+{% include "dashboards/widgets/includes/empty_state.html" with icon="list" title="No subscriptions yet" text="Subscribe to vendors or products to list their CVEs here." action_url=vendors_url action_label="Add subscriptions" only %}
 {% else %}
-<p class="alert alert-info">No CVEs found.</p>
+{% include "dashboards/widgets/includes/empty_state.html" with icon="list" title="No matching CVEs" text="No CVEs match this project's subscriptions yet." only %}
 {% endif %}

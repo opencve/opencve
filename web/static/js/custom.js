@@ -1343,22 +1343,127 @@ function getContrastedColor(str){
       return gradient;
     }
 
-    // Width needed by the right-hand donut legend (swatch, label and count).
-    function cveDonutLegendWidth(chart) {
-      var labels = chart.data.labels || [];
-      var values = (chart.data.datasets[0] && chart.data.datasets[0].data) || [];
+    // Entries of the custom legend: donut slices with their count, or line series.
+    function cveLegendItems(chart) {
+      if (chart.config.type !== "doughnut") {
+        return chart.data.datasets.map(function (dataset) {
+          return { label: String(dataset.label), value: "", color: dataset.borderColor };
+        });
+      }
+      var dataset = chart.data.datasets[0];
+      if (!dataset) {
+        return [];
+      }
+      var values = dataset.data || [];
+      var colors = dataset.backgroundColor;
+      return (chart.data.labels || []).map(function (label, index) {
+        return {
+          label: String(label),
+          value: String(values[index] == null ? 0 : values[index]),
+          color: Array.isArray(colors) ? colors[index] : colors
+        };
+      });
+    }
+
+    // Widest label and widest count of the custom legend, in pixels.
+    function cveLegendMetrics(chart) {
       var ctx = chart.ctx;
       ctx.save();
       var maxLabel = 0;
       var maxValue = 0;
-      labels.forEach(function (label, index) {
+      cveLegendItems(chart).forEach(function (item) {
         ctx.font = "12px sans-serif";
-        maxLabel = Math.max(maxLabel, ctx.measureText(String(label)).width);
+        maxLabel = Math.max(maxLabel, ctx.measureText(item.label).width);
         ctx.font = "600 12px sans-serif";
-        maxValue = Math.max(maxValue, ctx.measureText(String(values[index])).width);
+        maxValue = Math.max(maxValue, ctx.measureText(item.value).width);
       });
       ctx.restore();
-      return Math.ceil(12 + 10 + 8 + maxLabel + 14 + maxValue + 8);
+      return { label: maxLabel, value: maxValue };
+    }
+
+    // Width of a legend on the left or right, capped so the chart keeps most of the room.
+    function cveSideLegendWidth(chart) {
+      var metrics = cveLegendMetrics(chart);
+      var needed = Math.ceil(12 + 16 + metrics.label + (metrics.value ? 12 + metrics.value : 0) + 10);
+      var ratio = chart.config.type === "doughnut" ? 0.58 : 0.4;
+      var cap = Math.max(110, Math.floor((chart.width || 280) * ratio));
+      return Math.min(needed, cap);
+    }
+
+    // Columns and rows of a donut legend drawn above or below the donut.
+    function cveDonutLegendGrid(chart) {
+      var metrics = cveLegendMetrics(chart);
+      var count = (chart.data.labels || []).length;
+      var gap = 16;
+      var available = Math.max(60, (chart.width || 280) - 12);
+      var itemWidth = Math.min(Math.ceil(16 + metrics.label + 12 + metrics.value), available);
+      var columns = Math.max(1, Math.min(count, Math.floor((available + gap) / (itemWidth + gap))));
+      var rows = Math.ceil(count / columns);
+      var lineHeight = 20;
+      var maxHeight = Math.max(20, Math.floor((chart.height || 200) * 0.45));
+      if (rows * lineHeight > maxHeight) {
+        lineHeight = Math.max(14, maxHeight / rows);
+      }
+      return {
+        columns: columns,
+        itemWidth: itemWidth,
+        gap: gap,
+        lineHeight: lineHeight,
+        height: Math.ceil(rows * lineHeight) + 8
+      };
+    }
+
+    // Draw one legend entry between left and right: swatch, label, then the count if any.
+    function cveDrawLegendItem(ctx, item, left, right, cy) {
+      ctx.fillStyle = item.color || "#382ca3";
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(left, cy - 5, 10, 10, 2);
+      } else {
+        ctx.rect(left, cy - 5, 10, 10);
+      }
+      ctx.fill();
+      ctx.font = "600 12px sans-serif";
+      ctx.fillStyle = "#1f2430";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(item.value, right, cy);
+      var valueWidth = ctx.measureText(item.value).width;
+      ctx.font = "12px sans-serif";
+      ctx.fillStyle = "#3d4454";
+      ctx.textAlign = "left";
+      var labelX = left + 16;
+      var labelMax = right - labelX - (item.value ? valueWidth + 12 : 0);
+      ctx.fillText(cveFitText(ctx, item.label, labelMax), labelX, cy);
+    }
+
+    // Auto donut legend: right or bottom, whichever leaves the larger donut.
+    function cveAutoDonutLegendPosition(chart) {
+      var width = chart.width || 280;
+      var height = chart.height || 200;
+      var rightDiameter = Math.min(width - cveSideLegendWidth(chart) - 4, height - 8);
+      var bottomDiameter = Math.min(width - 8, height - cveDonutLegendGrid(chart).height - 8);
+      return rightDiameter >= bottomDiameter ? "right" : "bottom";
+    }
+
+    function cveLegendPosition(chart) {
+      var options = chart.options.plugins.cveLegend;
+      var position = (options && options.position) || "auto";
+      if (position === "auto") {
+        return chart.config.type === "doughnut" ? cveAutoDonutLegendPosition(chart) : "bottom";
+      }
+      return position;
+    }
+
+    // Donuts always use the custom legend; lines only on the sides, where the
+    // native one is squeezed next to the y axis. Bars and single lines have none.
+    function cveUsesCustomLegend(chart) {
+      if (chart.config.type === "doughnut") {
+        return true;
+      }
+      var position = cveLegendPosition(chart);
+      return chart.config.type === "line" && chart.data.datasets.length > 1 &&
+        (position === "left" || position === "right");
     }
 
     // Shorten a legend label with an ellipsis so it fits in maxWidth pixels.
@@ -1442,13 +1547,21 @@ function getContrastedColor(str){
         });
         var isHorizontal = payload.chart === "horizontal_bar";
         var isBar = chartType === "bar";
+        var legendPosition = payload.legend || "auto";
+        if (legendPosition === "auto" && !isDonut) {
+          legendPosition = "bottom";
+        }
         var options = {
           responsive: true,
           maintainAspectRatio: false,
           plugins: {
             legend: {
-              display: !isDonut && !isBar && datasets.length > 1,
-              position: "bottom"
+              display: !isDonut && !isBar && datasets.length > 1 &&
+                (legendPosition === "top" || legendPosition === "bottom"),
+              position: legendPosition === "top" ? "top" : "bottom"
+            },
+            cveLegend: {
+              position: legendPosition
             },
             cveCenter: {
               total: payload.center_total
@@ -1474,68 +1587,60 @@ function getContrastedColor(str){
           data: { labels: payload.labels || [], datasets: datasets },
           options: options,
           plugins: [{
-            id: "cveDonutLegend",
+            id: "cveLegend",
             beforeLayout: function (chart) {
-              if (chart.config.type !== "doughnut") {
+              if (!cveUsesCustomLegend(chart)) {
                 return;
               }
-              var cap = Math.max(110, Math.floor((chart.width || 280) * 0.58));
-              chart.options.layout.padding = {
-                top: 4,
-                right: Math.min(cveDonutLegendWidth(chart), cap),
-                bottom: 4,
-                left: 4
-              };
+              var position = cveLegendPosition(chart);
+              var isDonutChart = chart.config.type === "doughnut";
+              var base = isDonutChart ? 4 : 0;
+              var padding = { top: base, right: base, bottom: base, left: base };
+              if (position === "left" || position === "right") {
+                padding[position] = cveSideLegendWidth(chart);
+              } else if (isDonutChart && (position === "top" || position === "bottom")) {
+                padding[position] = cveDonutLegendGrid(chart).height + 4;
+              }
+              chart.options.layout.padding = padding;
             },
             afterDraw: function (chart) {
-              if (chart.config.type !== "doughnut") {
+              if (!cveUsesCustomLegend(chart)) {
                 return;
               }
-              var labels = chart.data.labels || [];
-              var dataset = chart.data.datasets[0];
-              if (!dataset || !labels.length) {
+              var position = cveLegendPosition(chart);
+              var items = cveLegendItems(chart);
+              if (position === "hidden" || !items.length) {
                 return;
               }
-              var values = dataset.data || [];
-              var colors = dataset.backgroundColor;
               var ctx = chart.ctx;
               var area = chart.chartArea;
-              var lineHeight = 22;
-              var block = labels.length * lineHeight;
-              var areaHeight = Math.max(0, area.bottom - area.top);
-              if (block > areaHeight && labels.length) {
-                lineHeight = Math.max(14, areaHeight / labels.length);
-                block = labels.length * lineHeight;
-              }
-              var y0 = area.top + Math.max(0, (areaHeight - block) / 2);
-              var swatchX = area.right + 12;
-              var right = chart.width - 6;
+              var padding = chart.options.layout.padding;
               ctx.save();
-              labels.forEach(function (label, index) {
-                var cy = y0 + index * lineHeight + lineHeight / 2;
-                var color = Array.isArray(colors) ? colors[index] : colors;
-                ctx.fillStyle = color || "#382ca3";
-                ctx.beginPath();
-                if (ctx.roundRect) {
-                  ctx.roundRect(swatchX, cy - 5, 10, 10, 2);
-                } else {
-                  ctx.rect(swatchX, cy - 5, 10, 10);
+              if (position === "top" || position === "bottom") {
+                var grid = cveDonutLegendGrid(chart);
+                var blockWidth = grid.columns * grid.itemWidth + (grid.columns - 1) * grid.gap;
+                var x0 = Math.max(6, (chart.width - blockWidth) / 2);
+                var top = position === "top" ? 4 : chart.height - grid.height + 4;
+                items.forEach(function (item, index) {
+                  var x = x0 + (index % grid.columns) * (grid.itemWidth + grid.gap);
+                  var cy = top + Math.floor(index / grid.columns) * grid.lineHeight + grid.lineHeight / 2;
+                  cveDrawLegendItem(ctx, item, x, x + grid.itemWidth, cy);
+                });
+              } else {
+                var lineHeight = 22;
+                var block = items.length * lineHeight;
+                var areaHeight = Math.max(0, area.bottom - area.top);
+                if (block > areaHeight) {
+                  lineHeight = Math.max(14, areaHeight / items.length);
+                  block = items.length * lineHeight;
                 }
-                ctx.fill();
-                var valueText = String(values[index] == null ? 0 : values[index]);
-                ctx.font = "600 12px sans-serif";
-                ctx.fillStyle = "#1f2430";
-                ctx.textAlign = "right";
-                ctx.textBaseline = "middle";
-                ctx.fillText(valueText, right, cy);
-                var valueWidth = ctx.measureText(valueText).width;
-                ctx.font = "12px sans-serif";
-                ctx.fillStyle = "#3d4454";
-                ctx.textAlign = "left";
-                var labelX = swatchX + 16;
-                var labelMax = right - valueWidth - 12 - labelX;
-                ctx.fillText(cveFitText(ctx, String(label), labelMax), labelX, cy);
-              });
+                var y0 = area.top + Math.max(0, (areaHeight - block) / 2);
+                var left = position === "left" ? 6 : chart.width - padding.right + 12;
+                var right = position === "left" ? padding.left - 12 : chart.width - 6;
+                items.forEach(function (item, index) {
+                  cveDrawLegendItem(ctx, item, left, right, y0 + index * lineHeight + lineHeight / 2);
+                });
+              }
               ctx.restore();
             }
           }, {
@@ -1614,11 +1719,18 @@ function getContrastedColor(str){
       requestAnimationFrame(resizeCveCharts);
     }
 
+    // Show the help text of the source selected in a type select.
+    function cveChartSyncSourceHelp($scope, $select) {
+      $scope.find(".cve-chart-source-help").text($select.find("option:selected").data("help") || "");
+    }
+
     // Show the view or project select that matches the source type of a row.
     function cveChartSyncRow($row) {
-      var type = $row.find("[name=series_type], [name=source_type]").first().val();
+      var $type = $row.find("[name=series_type], [name=source_type]").first();
+      var type = $type.val();
       $row.find(".cve-chart-series-view").toggle(type === "view");
       $row.find(".cve-chart-series-project").toggle(type === "project");
+      cveChartSyncSourceHelp($row, $type);
     }
 
     // Wire the trend and breakdown config forms: dependent fields, series rows,
@@ -1631,9 +1743,11 @@ function getContrastedColor(str){
 
       function syncAllRows() {
         if ($form.data("chart-config") === "breakdown") {
-          var sourceType = $form.find("[name=source_type]").val();
+          var $sourceType = $form.find("[name=source_type]");
+          var sourceType = $sourceType.val();
           $form.find(".cve-chart-series-view").toggle(sourceType === "view");
           $form.find(".cve-chart-series-project").toggle(sourceType === "project");
+          cveChartSyncSourceHelp($form.find(".cve-chart-source"), $sourceType);
         } else {
           $form.find(".cve-chart-series-row").each(function () {
             cveChartSyncRow($(this));
@@ -1652,6 +1766,7 @@ function getContrastedColor(str){
             $compare.find("input").prop("checked", false);
           }
         }
+        syncLegend();
       }
 
       function syncInterval() {
@@ -1665,6 +1780,18 @@ function getContrastedColor(str){
         $form.find(".cve-chart-limit-field").toggle(ranked);
       }
 
+      // Bars never have a legend, and a single trend line only gets one when compared.
+      function syncLegend() {
+        var visible;
+        if ($form.data("chart-config") === "breakdown") {
+          visible = $form.find("[name=chart]").val() === "donut";
+        } else {
+          visible = $form.find(".cve-chart-series-row").length > 1 ||
+            $form.find("[name=compare_previous]").is(":checked");
+        }
+        $form.find(".cve-chart-legend-field").toggle(visible);
+      }
+
       $form.on("focus", "[name=series_type]", function () {
         $(this).data("prev", $(this).val());
       });
@@ -1676,7 +1803,7 @@ function getContrastedColor(str){
             return $(this).val() === "organization";
           });
           if (duplicates.length) {
-            $select.val($select.data("prev") || "view");
+            $select.val($select.data("prev") || "project");
           }
         }
         syncAllRows();
@@ -1687,15 +1814,21 @@ function getContrastedColor(str){
         var ranked = CVE_CHART_RANKED_GROUPS.indexOf(group) !== -1;
         $form.find("[name=chart]").val(ranked ? "horizontal_bar" : "donut");
         syncLimit();
+        syncLegend();
       });
+      $form.on("change", "[name=chart], [name=compare_previous]", syncLegend);
       $form.on("click", ".cve-chart-add-series", function () {
         if ($form.find(".cve-chart-series-row").length >= 4) {
           return;
         }
+        // Organization subscriptions can only be charted once.
+        var hasOrganization = $form.find("[name=series_type]").filter(function () {
+          return $(this).val() === "organization";
+        }).length > 0;
         var $prototype = $(root).find(".cve-chart-series-prototype .cve-chart-series-row").first().clone();
         $prototype.find("select").each(function () {
           if ($(this).attr("name") === "series_type") {
-            $(this).val("view");
+            $(this).val(hasOrganization ? "project" : "organization");
           } else {
             $(this).val("");
           }
@@ -3867,15 +4000,16 @@ function getContrastedColor(str){
       if (selectedLabels.has(value)) return selectedLabels.get(value);
       if (value.indexOf(PRODUCT_SEP) !== -1) {
         var parts = value.split(PRODUCT_SEP);
-        return (parts[0] || '') + ' / ' + (parts[1] || '');
+        return (parts[1] || '') + ' (' + (parts[0] || '') + ')';
       }
-      return value;
+      return value + ' (vendor)';
     }
 
     function updateSelectedTags() {
       var $container = $('#onboarding-selected-tags');
       if (!$container.length) return;
-      $container.empty();
+      $container.empty().toggle(selectedSubscriptions.size > 0);
+      $('#onboarding-selected-empty').toggle(selectedSubscriptions.size === 0);
       selectedSubscriptions.forEach(function(value) {
         var label = $('<span class="onboarding-selected-tag-label">').text(getDisplayLabel(value));
         var $tag = $('<span class="onboarding-selected-tag">')
@@ -3909,13 +4043,42 @@ function getContrastedColor(str){
 
     function updateSelectedCount() {
       $('#onboarding-selected-count').text(selectedSubscriptions.size + ' / ' + MAX_SUBSCRIPTIONS + ' selected');
-      $('#onboarding-selected-count-wrapper').toggle(selectedSubscriptions.size >= 1);
+      $('#onboarding-next-2').toggle(selectedSubscriptions.size > 0);
+      $('#onboarding-skip-2').toggle(selectedSubscriptions.size === 0);
       $('#onboarding-search-results input[type="checkbox"]').each(function() {
         var key = $(this).val();
         var disabled = !selectedSubscriptions.has(key) && selectedSubscriptions.size >= MAX_SUBSCRIPTIONS;
         $(this).prop('disabled', disabled);
+        $(this).closest('.onboarding-result-row').toggleClass('onboarding-result-row-disabled', disabled);
       });
       updateSelectedTags();
+    }
+
+    function buildResultRow(value, label, title, meta, metaInline) {
+      var $row = $('<div class="onboarding-result-row" role="checkbox">');
+      var $cb = $('<input type="checkbox" class="onboarding-result-input" tabindex="-1">').val(value);
+      $row.on('click', function() {
+        if ($cb.prop('disabled')) return;
+        $cb.prop('checked', !$cb.prop('checked')).trigger('change');
+      });
+      if (selectedSubscriptions.has(value)) $cb.prop('checked', true);
+      $cb.on('change', function() {
+        if (this.checked) {
+          if (selectedSubscriptions.size >= MAX_SUBSCRIPTIONS) { $cb.prop('checked', false); return; }
+          selectedSubscriptions.add(value);
+          selectedLabels.set(value, label);
+        } else {
+          selectedSubscriptions.delete(value);
+          selectedLabels.delete(value);
+        }
+        $row.attr('aria-checked', this.checked);
+        updateSelectedCount();
+      });
+      $row.attr('aria-checked', $cb.prop('checked'));
+      var $text = $('<span class="onboarding-result-text">')
+        .append($('<span class="onboarding-result-name">').text(title));
+      $text.append($('<span>').addClass(metaInline ? 'onboarding-result-meta-inline' : 'onboarding-result-meta').text(meta));
+      return $row.append($cb).append('<span class="onboarding-result-check"></span>').append($text);
     }
 
     function syncHiddenSubscriptions() {
@@ -3947,7 +4110,7 @@ function getContrastedColor(str){
     });
 
     $('#onboarding-prev-2').on('click', function() { showStep(1); });
-    $('#onboarding-next-2').on('click', function() {
+    $('.onboarding-next-2').on('click', function() {
       syncHiddenSubscriptions();
       showStep(3);
     });
@@ -3977,6 +4140,12 @@ function getContrastedColor(str){
       $('#onboarding-search-empty-message').hide().text('');
     });
 
+    $('.onboarding-search-example').on('click', function() {
+      $('#onboarding-search-q').val($(this).data('query'));
+      $('#onboarding-search-empty-message').hide().text('');
+      $('#onboarding-search-btn').trigger('click');
+    });
+
     $('#onboarding-search-btn').on('click', function() {
       var q = $('#onboarding-search-q').val().trim();
       var $vendorsList = $('#onboarding-search-results-vendors-list');
@@ -3986,12 +4155,14 @@ function getContrastedColor(str){
       var $emptyBlock = $('#onboarding-search-results-empty');
 
       if (!q) {
-        $emptyBlock.html('<p class="text-muted">Enter a search term and click Search.</p>').show();
-        $vendorsBlock.add($productsBlock).hide();
+        $('#onboarding-search-empty-message').text('Please enter text to search for vendors or products.').show();
         return;
       }
 
-      $emptyBlock.html('<p class="text-muted">Loading...</p>').show();
+      $('#onboarding-search-examples').hide();
+      $('#onboarding-selected-empty').text('No vendor or product selected yet.');
+      $('#onboarding-search-results').show();
+      $emptyBlock.removeClass('text-danger').text('Loading...').show();
       $vendorsBlock.add($productsBlock).hide();
       $vendorsList.empty();
       $productsList.empty();
@@ -4001,76 +4172,55 @@ function getContrastedColor(str){
           $vendorsList.empty();
           $productsList.empty();
 
-          if (data.vendors && data.vendors.length) {
-            $.each(data.vendors, function(_, v) {
-              var $label = $('<label class="checkbox-inline onboarding-checkbox-item">');
-              var $cb = $('<input type="checkbox">').attr({ value: v.name, 'data-human-name': v.human_name });
-              if (selectedSubscriptions.has(v.name)) $cb.prop('checked', true);
-              $cb.on('change', function() {
-                if (this.checked) {
-                  if (selectedSubscriptions.size >= MAX_SUBSCRIPTIONS) { $cb.prop('checked', false); return; }
-                  selectedSubscriptions.add(v.name);
-                  selectedLabels.set(v.name, v.human_name);
-                } else {
-                  selectedSubscriptions.delete(v.name);
-                  selectedLabels.delete(v.name);
-                }
-                updateSelectedCount();
-              });
-              $label.append($cb).append(' ' + v.human_name);
-              $vendorsList.append($label).append('<br>');
-            });
-          }
+          $.each(data.vendors || [], function(_, v) {
+            var label = v.human_name + ' (vendor)';
+            $vendorsList.append(buildResultRow(v.name, label, v.human_name, 'All products from ' + v.human_name, false));
+          });
 
-          if (data.products && data.products.length) {
-            $.each(data.products, function(_, p) {
-              var displayName = p.human_name + ' (' + p.vendor + ')';
-              var $label = $('<label class="checkbox-inline onboarding-checkbox-item">');
-              var $cb = $('<input type="checkbox">').attr({ value: p.vendored_name, 'data-human-name': displayName });
-              if (selectedSubscriptions.has(p.vendored_name)) $cb.prop('checked', true);
-              $cb.on('change', function() {
-                if (this.checked) {
-                  if (selectedSubscriptions.size >= MAX_SUBSCRIPTIONS) { $cb.prop('checked', false); return; }
-                  selectedSubscriptions.add(p.vendored_name);
-                  selectedLabels.set(p.vendored_name, displayName);
-                } else {
-                  selectedSubscriptions.delete(p.vendored_name);
-                  selectedLabels.delete(p.vendored_name);
-                }
-                updateSelectedCount();
-              });
-              $label.append($cb).append(' ' + displayName);
-              $productsList.append($label).append('<br>');
-            });
-          }
+          $.each(data.products || [], function(_, p) {
+            var label = p.human_name + ' (' + p.vendor + ')';
+            $productsList.append(buildResultRow(p.vendored_name, label, p.human_name, '(' + p.vendor + ')', true));
+          });
 
           var hasVendors = data.vendors && data.vendors.length;
           var hasProducts = data.products && data.products.length;
           if (hasVendors || hasProducts) {
             $emptyBlock.hide();
-            if (hasVendors) $vendorsBlock.show();
-            if (hasProducts) $productsBlock.show();
+            $vendorsBlock.toggle(!!hasVendors);
+            $productsBlock.toggle(!!hasProducts);
           } else {
-            $emptyBlock.html('<p class="text-muted">No vendors or products found. Try another term.</p>').show();
-            $vendorsBlock.add($productsBlock).hide();
+            $emptyBlock.text('No vendors or products found. Try another term.').show();
           }
           updateSelectedCount();
         })
         .fail(function() {
-          $emptyBlock.html('<p class="text-danger">Search failed. Please try again.</p>').show();
-          $vendorsBlock.add($productsBlock).hide();
+          $emptyBlock.addClass('text-danger').text('Search failed. Please try again.').show();
         });
     });
 
-    function setNotificationFieldsEnabled(enabled) {
-      $('#id_notification_email, #id_cvss_version, #id_cvss_min').prop('disabled', !enabled);
-      $('#id_cvss_min').prop('required', enabled);
+    function updateNotificationFields() {
+      var enabled = $('#id_enable_notification').is(':checked');
+      var channel = $('input[name="notification_type"]:checked').val() || 'email';
+      var severity = $('input[name="severity"]:checked').val() || 'all';
+
       $('#onboarding-notification-fields').toggleClass('onboarding-notification-fields-disabled', !enabled);
+      $('#onboarding-notification-fields').find('input').prop('disabled', !enabled);
+
+      $('.onboarding-channel-option').each(function() {
+        $(this).toggleClass('onboarding-channel-option-active', $(this).find('input').val() === channel);
+      });
+      $('.onboarding-channel-field').each(function() {
+        var active = $(this).data('channel') === channel;
+        $(this).toggle(active);
+        $(this).find('input').prop('required', enabled && active);
+      });
+
+      $('#onboarding-custom-cvss').toggle(severity === 'custom');
+      $('#id_custom_cvss_min').prop('required', enabled && severity === 'custom');
+      $('#onboarding-severity-help').toggle(severity !== 'all');
     }
-    $('#id_enable_email_notification').on('change', function() {
-      setNotificationFieldsEnabled(this.checked);
-    });
-    setNotificationFieldsEnabled($('#id_enable_email_notification').is(':checked'));
+    $('#id_enable_notification, input[name="notification_type"], input[name="severity"]').on('change', updateNotificationFields);
+    updateNotificationFields();
 
     // Restore selected subscriptions from form (e.g. after validation error)
     // Decode a minimal set of HTML entities without reinterpreting the string as HTML.
