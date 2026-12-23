@@ -25,11 +25,13 @@ from projects.utils import (
     format_report_count_html,
     format_report_excerpt_html,
     format_report_cvss_summary_html,
+    sanitize_ai_summary,
 )
 
 logger = logging.getLogger(__name__)
 
 register = template.Library()
+register.filter("sanitize_ai_summary", sanitize_ai_summary)
 
 
 def excerpt(objects, _type):

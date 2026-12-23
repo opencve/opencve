@@ -1,7 +1,11 @@
+import re
+
 from django.conf import settings
 from django.core.mail import EmailMessage
 from django.template.loader import render_to_string
 from django.urls import reverse
+from django.utils.html import escape
+from django.utils.safestring import mark_safe
 
 from cves.utils import cvss_score_to_severity, get_highest_cvss
 
@@ -16,6 +20,17 @@ RESULT_TYPE_ICONS = {
 }
 
 CVSS_SEVERITY_ORDER = ("Critical", "High", "Medium", "Low", "Unknown")
+
+_ESCAPED_STRONG_TAG = re.compile(r"&lt;(/?)strong&gt;")
+
+
+def sanitize_ai_summary(summary):
+    """
+    Escape the LLM generated summary, which is built from third-party CVE data,
+    keeping only the <strong> tags the prompt asks for.
+    """
+    return mark_safe(_ESCAPED_STRONG_TAG.sub(r"<\1strong>", escape(summary)))
+
 
 CVSS_SEVERITY_LABEL_CLASS = {
     "Critical": "critical",
