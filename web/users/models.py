@@ -29,8 +29,8 @@ class User(BaseModel, AbstractUser):
                 user=self,
                 date_joined__isnull=False,
             )
+            .select_related("organization")
             .order_by("organization__name")
-            .all()
         )
         return [m.organization for m in memberships]
 
