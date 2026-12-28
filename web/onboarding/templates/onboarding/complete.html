@@ -1,0 +1,31 @@
+{% extends "base_empty.html" %}
+
+{% load static %}
+
+{% block title %}Onboarding - {{ block.super }}{% endblock %}
+
+{% block content %}
+
+<div class="onboarding-wrapper">
+  <div class="onboarding-content onboarding-complete">
+    <div class="onboarding-logo">
+      <img width="250px" src="{% static 'img/logo_opencve.svg' %}" alt="Logo">
+    </div>
+
+    <div class="onboarding-complete-icon" aria-hidden="true">
+      <i class="fa fa-check"></i>
+    </div>
+
+    <h1 class="onboarding-complete-title">You're all set!</h1>
+    <p class="onboarding-complete-text">Your organization is ready. You can now start monitoring vulnerabilities with OpenCVE.</p>
+
+    <form method="post" action="">
+      {% csrf_token %}
+      {% block onboarding_complete_extra %}
+      {% endblock %}
+      <button type="submit" class="btn btn-primary onboarding-complete-submit">Go to dashboard →</button>
+    </form>
+  </div>
+</div>
+
+{% endblock %}

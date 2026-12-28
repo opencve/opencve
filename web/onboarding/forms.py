@@ -92,7 +92,7 @@ class OnboardingForm(forms.Form):
                 HTML(
                     """<a href="{% url 'settings_profile' %}" class="btn btn-default">Settings</a>"""
                 ),
-                Submit("save", "Go to dashboard", css_class="pull-right"),
+                Submit("save", "Finish setup", css_class="pull-right"),
             ),
         )
 

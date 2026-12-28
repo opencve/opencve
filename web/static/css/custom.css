@@ -1067,6 +1067,54 @@ pre.plainJSON{
   margin: 25px 0;
 }
 
+.onboarding-complete {
+  border-radius: 16px;
+  padding: 40px 36px 36px;
+  text-align: center;
+}
+
+.onboarding-complete .onboarding-logo {
+  margin: 8px 0 28px;
+}
+
+.onboarding-complete-icon {
+  align-items: center;
+  background: #e7f6ee;
+  border-radius: 50%;
+  color: #2f9e5f;
+  display: inline-flex;
+  font-size: 28px;
+  height: 72px;
+  justify-content: center;
+  margin: 0 auto 22px;
+  width: 72px;
+}
+
+.onboarding-complete-title {
+  color: #1f2430;
+  font-size: 26px;
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+
+.onboarding-complete-text {
+  color: #6b7280;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.5;
+  margin: 0 auto 28px;
+  max-width: 380px;
+}
+
+.onboarding-complete-submit {
+  border-radius: 8px;
+  font-size: 16px;
+  font-weight: 500;
+  height: 48px;
+  padding: 0 16px;
+  width: 100%;
+}
+
 .onboarding-description {
   margin: 25px 0;
 }
