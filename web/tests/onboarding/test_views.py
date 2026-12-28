@@ -12,8 +12,9 @@ from freezegun import freeze_time
 
 from cves.constants import PRODUCT_SEPARATOR
 from cves.models import Product, Vendor
+from authorization.helpers import assignable_tracker_users
 from organizations.models import Membership, Organization
-from projects.models import Automation, Notification, Project
+from projects.models import Automation, Notification, Project, ProjectMembership
 
 
 def test_onboarding_dispatch(client, auth_client, create_user, create_organization):
@@ -132,6 +133,11 @@ def test_onboarding_valid_form_minimal(auth_client, create_user):
     assert project.organization == orga
     assert project.description == ""
     assert project.subscriptions == {"vendors": [], "products": []}
+
+    assert ProjectMembership.objects.filter(
+        project=project, membership=membership, role=ProjectMembership.PROJECT_ADMIN
+    ).exists()
+    assert list(assignable_tracker_users(orga, project)) == [user]
 
     assert Notification.objects.count() == 0
 

@@ -28,6 +28,19 @@ def _require_project_member_actor(*, actor_user, actor_organization, project):
     return get_active_membership(actor_user, actor_organization)
 
 
+def add_project_creator_as_admin(*, project, membership):
+    """Add the project creator as an explicit Project Admin."""
+    validate_project_membership_coherence(project=project, membership=membership)
+    pm = ProjectMembership(
+        project=project,
+        membership=membership,
+        role=ProjectMembership.PROJECT_ADMIN,
+    )
+    pm.full_clean()
+    pm.save()
+    return pm
+
+
 def add_project_member(
     *,
     project,

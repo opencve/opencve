@@ -410,11 +410,51 @@ def test_project_create_view_valid_form(create_organization, create_user, auth_c
     )
 
     assert response.status_code == 200
-    assert Project.objects.filter(name="my-project", organization=org).exists()
+    project = Project.objects.get(name="my-project", organization=org)
+    membership = Membership.objects.get(user=user, organization=org)
+    assert ProjectMembership.objects.filter(
+        project=project,
+        membership=membership,
+        role=ProjectMembership.PROJECT_ADMIN,
+    ).exists()
 
     # Check success message
     messages = list(get_messages(response.wsgi_request))
     assert any("successfully created" in str(m) for m in messages)
+
+
+@override_settings(ENABLE_ONBOARDING=False)
+def test_project_create_view_adds_org_admin_as_project_admin(
+    create_organization, create_user, auth_client
+):
+    """An organization admin who creates a project becomes its project admin."""
+    owner = create_user(username="owner")
+    admin = create_user(username="admin")
+    org = create_organization(name="org1", user=owner)
+    admin_membership = Membership.objects.create(
+        user=admin,
+        organization=org,
+        role=Membership.ADMIN,
+        date_invited=now(),
+        date_joined=now(),
+    )
+
+    response = auth_client(admin).post(
+        reverse("create_project", kwargs={"org_name": "org1"}),
+        data={"name": "admin-project", "description": "", "active": "on"},
+        follow=True,
+    )
+
+    assert response.status_code == 200
+    project = Project.objects.get(name="admin-project", organization=org)
+    assert ProjectMembership.objects.filter(
+        project=project,
+        membership=admin_membership,
+        role=ProjectMembership.PROJECT_ADMIN,
+    ).exists()
+    assert not ProjectMembership.objects.filter(
+        project=project, membership__user=owner
+    ).exists()
 
 
 @override_settings(ENABLE_ONBOARDING=False)
