@@ -6,7 +6,7 @@ from django.shortcuts import redirect
 from django.urls import reverse_lazy
 from django.utils.timezone import now
 from django.views import View
-from django.views.generic import FormView
+from django.views.generic import FormView, TemplateView
 
 import secrets
 
@@ -115,7 +115,7 @@ class OnboardingFormView(
 ):
     template_name = "onboarding/index.html"
     form_class = OnboardingForm
-    success_url = reverse_lazy("home")
+    success_url = reverse_lazy("onboarding_complete")
     success_message = (
         "Welcome to OpenCVE! You can now subscribe to "
         "vendors or products to start tracking their CVEs "
@@ -229,6 +229,7 @@ class OnboardingFormView(
         if notification and notification.type == "email":
             send_notification_confirmation_email(notification, self.request)
 
+        self.request.session["onboarding_completed"] = True
         return super().form_valid(form)
 
     def _build_notification_extras(self, data):
@@ -242,3 +243,21 @@ class OnboardingFormView(
             "created_by_email": self.request.user.email,
             "confirmation_token": secrets.token_urlsafe(32),
         }
+
+
+class OnboardingCompleteView(LoginRequiredMixin, TemplateView):
+    """Confirmation screen shown after the organization has been created."""
+
+    template_name = "onboarding/complete.html"
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            if not getattr(request, "current_organization", None):
+                return redirect("onboarding")
+            if not request.session.get("onboarding_completed"):
+                return redirect("home")
+        return super().dispatch(request, *args, **kwargs)
+
+    def post(self, request, *args, **kwargs):
+        request.session.pop("onboarding_completed", None)
+        return redirect("home")

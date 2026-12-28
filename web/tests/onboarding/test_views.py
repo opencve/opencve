@@ -32,6 +32,7 @@ def test_onboarding_dispatch(client, auth_client, create_user, create_organizati
     response = client.get(reverse("onboarding"))
     assert response.status_code == 200
     assert b"Welcome to OpenCVE john" in response.content
+    assert b"Finish setup" in response.content
 
     # User with an organization is redirected to the homepage
     create_organization(name="orga", user=user)
@@ -104,6 +105,11 @@ def test_onboarding_valid_form_minimal(auth_client, create_user):
         },
         follow=True,
     )
+    assert response.redirect_chain == [(reverse("onboarding_complete"), 302)]
+    assert b"You're all set!" in response.content
+    assert Organization.objects.filter(name="myorga").exists()
+
+    response = client.post(reverse("onboarding_complete"), follow=True)
     assert response.redirect_chain == [(reverse("home"), 302)]
 
     soup = BeautifulSoup(response.content, features="html.parser")
@@ -207,7 +213,7 @@ def test_onboarding_valid_form_with_subscriptions(auth_client, create_user, db):
         },
         follow=True,
     )
-    assert response.redirect_chain == [(reverse("home"), 302)]
+    assert response.redirect_chain == [(reverse("onboarding_complete"), 302)]
 
     project = Project.objects.first()
     assert project.subscriptions == {
@@ -235,7 +241,7 @@ def test_onboarding_form_valid_subscriptions_only_vendors(auth_client, create_us
         },
         follow=True,
     )
-    assert response.redirect_chain == [(reverse("home"), 302)]
+    assert response.redirect_chain == [(reverse("onboarding_complete"), 302)]
 
     project = Project.objects.first()
     assert project.subscriptions == {"vendors": ["python", "linux"], "products": []}
@@ -262,7 +268,7 @@ def test_onboarding_form_valid_subscriptions_only_products(
         },
         follow=True,
     )
-    assert response.redirect_chain == [(reverse("home"), 302)]
+    assert response.redirect_chain == [(reverse("onboarding_complete"), 302)]
 
     project = Project.objects.first()
     assert project.subscriptions == {
@@ -291,7 +297,7 @@ def test_onboarding_form_valid_notification_linked_to_project(auth_client, creat
         },
         follow=True,
     )
-    assert response.redirect_chain == [(reverse("home"), 302)]
+    assert response.redirect_chain == [(reverse("onboarding_complete"), 302)]
 
     project = Project.objects.first()
     notification = Notification.objects.first()
@@ -326,7 +332,7 @@ def test_onboarding_valid_form_with_notification(auth_client, create_user):
         },
         follow=True,
     )
-    assert response.redirect_chain == [(reverse("home"), 302)]
+    assert response.redirect_chain == [(reverse("onboarding_complete"), 302)]
 
     notification = Notification.objects.first()
     assert notification is not None
@@ -516,7 +522,7 @@ def test_onboarding_creates_automation_with_notification(auth_client, create_use
         notification_email="alerts@example.com",
         severity="high",
     )
-    assert response.redirect_chain == [(reverse("home"), 302)]
+    assert response.redirect_chain == [(reverse("onboarding_complete"), 302)]
 
     project = Project.objects.first()
     notification = Notification.objects.first()
@@ -591,7 +597,7 @@ def test_onboarding_slack_notification(auth_client, create_user):
         slack_webhook_url=PUBLIC_URL,
         notification_email="ignored@example.com",
     )
-    assert response.redirect_chain == [(reverse("home"), 302)]
+    assert response.redirect_chain == [(reverse("onboarding_complete"), 302)]
 
     notification = Notification.objects.get()
     assert notification.name == "Slack notifications"
@@ -620,7 +626,7 @@ def test_onboarding_webhook_notification(auth_client, create_user):
     response = _post_onboarding(
         client, notification_type="webhook", webhook_url=PUBLIC_URL
     )
-    assert response.redirect_chain == [(reverse("home"), 302)]
+    assert response.redirect_chain == [(reverse("onboarding_complete"), 302)]
 
     notification = Notification.objects.get()
     assert notification.name == "Webhook notifications"
@@ -678,3 +684,57 @@ def test_onboarding_step3_validation_errors(
     assert Organization.objects.count() == 0
     assert Notification.objects.count() == 0
     assert Automation.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_onboarding_complete_requires_login(client):
+    """Unauthenticated users are redirected to the login page."""
+    url = reverse("onboarding_complete")
+    response = client.get(url, follow=True)
+    assert response.redirect_chain == [(f"{reverse('account_login')}?next={url}", 302)]
+
+
+def test_onboarding_complete_redirects_without_organization(auth_client, create_user):
+    """Users without an organization are sent back to the onboarding wizard."""
+    user = create_user(username="john")
+    client = auth_client(user)
+
+    response = client.get(reverse("onboarding_complete"), follow=True)
+    assert response.redirect_chain == [(reverse("onboarding"), 302)]
+
+
+def test_onboarding_complete_redirects_without_session_flag(
+    auth_client, create_user, create_organization
+):
+    """Users who already finished onboarding are redirected to the dashboard."""
+    user = create_user(username="john")
+    create_organization(name="orga", user=user)
+    client = auth_client(user)
+
+    response = client.get(reverse("onboarding_complete"), follow=True)
+    assert response.redirect_chain == [(reverse("home"), 302)]
+
+
+def test_onboarding_complete_page_after_setup(auth_client, create_user):
+    """Objects are created at the end of step 3, before the confirmation screen."""
+    user = create_user(username="john", email="john@doe.com")
+    client = auth_client(user)
+
+    response = client.post(
+        reverse("onboarding"),
+        data={
+            "organization": "myorga",
+            "project": "myproject",
+            "selected_subscriptions": "[]",
+            "enable_notification": "",
+        },
+    )
+    assert response.status_code == 302
+    assert response.url == reverse("onboarding_complete")
+    assert Organization.objects.filter(name="myorga").exists()
+    assert Project.objects.filter(name="myproject").exists()
+
+    response = client.get(reverse("onboarding_complete"))
+    assert response.status_code == 200
+    assert b"You're all set!" in response.content
+    assert b"Go to dashboard" in response.content
