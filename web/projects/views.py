@@ -8,6 +8,7 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.messages.views import SuccessMessageMixin
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Prefetch, Q
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -28,6 +29,7 @@ from cves.models import Cve
 from cves.search import Search, BadQueryException, MaxFieldsExceededException
 from opencve.mixins import RequestViewMixin
 from authorization.context import get_authorization_context
+from authorization.policies import get_active_membership
 from authorization.helpers import assignable_tracker_users
 from authorization.mixins import (
     RequiresOrgPermissionMixin,
@@ -84,6 +86,7 @@ from projects.models import (
     ProjectMembership,
 )
 from projects.services.project_memberships import (
+    add_project_creator_as_admin,
     add_project_member,
     remove_project_member,
     update_project_member_role,
@@ -343,7 +346,13 @@ class ProjectCreateView(
 
     def form_valid(self, form):
         form.instance.organization = self.request.current_organization
-        return super().form_valid(form)
+        with transaction.atomic():
+            response = super().form_valid(form)
+            membership = get_active_membership(
+                self.request.user, self.request.current_organization
+            )
+            add_project_creator_as_admin(project=self.object, membership=membership)
+            return response
 
 
 class ProjectEditView(

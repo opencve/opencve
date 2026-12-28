@@ -6,6 +6,7 @@ from authorization.roles import PROJECT_ADMIN, PROJECT_CONTRIBUTOR, PROJECT_VIEW
 from organizations.models import Membership
 from projects.models import ProjectMembership
 from projects.services.project_memberships import (
+    add_project_creator_as_admin,
     add_project_member,
     remove_project_member,
     update_project_member_role,
@@ -166,6 +167,29 @@ def test_project_admin_can_remove_member(
     )
 
     assert not ProjectMembership.objects.filter(pk=viewer_pm.pk).exists()
+
+
+@pytest.mark.django_db
+def test_add_project_creator_as_admin(create_user, create_organization, create_project):
+    """Org owners and admins become project admins of projects they create.
+
+    A later demotion to org member keeps that project admin role on those
+    projects, exactly as if they had been added manually as project admin
+    before the demotion. This persistence is intentional.
+    """
+    user = create_user(username="owner")
+    org = create_organization(name="org1", user=user)
+    membership = Membership.objects.get(user=user, organization=org)
+    project = create_project(name="project1", organization=org)
+
+    pm = add_project_creator_as_admin(project=project, membership=membership)
+
+    assert pm.role == ProjectMembership.PROJECT_ADMIN
+    assert ProjectMembership.objects.filter(
+        project=project,
+        membership=membership,
+        role=ProjectMembership.PROJECT_ADMIN,
+    ).exists()
 
 
 @pytest.mark.django_db

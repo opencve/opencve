@@ -17,6 +17,7 @@ from organizations.models import Membership, Organization
 from organizations.utils import is_organization_name_unique_violation
 from projects.models import Automation, Notification, Project
 from projects.services.automations import validate_automation_configuration
+from projects.services.project_memberships import add_project_creator_as_admin
 from projects.utils import send_notification_confirmation_email
 
 
@@ -161,7 +162,7 @@ class OnboardingFormView(
             with transaction.atomic():
                 organization = Organization.objects.create(name=data["organization"])
 
-                Membership.objects.create(
+                membership = Membership.objects.create(
                     user=self.request.user,
                     organization=organization,
                     role=Membership.OWNER,
@@ -183,6 +184,7 @@ class OnboardingFormView(
                     organization=organization,
                     subscriptions=subscriptions,
                 )
+                add_project_creator_as_admin(project=project, membership=membership)
 
                 # Create the notification and its alert automation
                 if data.get("enable_notification"):
