@@ -2058,7 +2058,7 @@ function getContrastedColor(str){
       var $tab = $(this).closest('.dashboard-tab');
       var id = $tab.data('dashboard-id');
       var $label = $tab.find('.tab-switch');
-      var currentName = $label.contents().filter(function () { return this.nodeType === 3; }).text().trim().replace(/\s*Default\s*$/, '').trim();
+      var currentName = $label.contents().filter(function () { return this.nodeType === 3; }).text().trim();
       var $input = $('<input type="text" class="form-control input-sm" style="width:120px;display:inline-block;">').val(currentName);
       $label.html($input);
       $input.focus().select().on('blur keydown', function (ev) {
